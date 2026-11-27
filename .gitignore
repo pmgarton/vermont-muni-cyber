@@ -1,0 +1,27 @@
+# This repository holds code and READMEs only.
+
+# Internal working material: never commit
+reference/
+meetings/
+capstone/
+planning/
+data/
+AGENDA_LOG.md
+*.pdf
+*.docx
+*.xlsx
+
+# Secrets and local settings
+.env
+*.env
+.azure/
+keys/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# macOS and editors
+.DS_Store
+.vscode/
