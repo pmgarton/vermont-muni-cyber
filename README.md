@@ -3,7 +3,7 @@
 A prototype web app that turns public cybersecurity advisories into a short,
 plain-language list for small-town staff who have no IT department.
 
-**Status:** early prototype. Step 1 of 5: a single page deployed to Azure App Service.
+**Status:** early prototype. Step 1 of 5: a single page deployed to Azure.
 This is not an official State of Vermont service, and nothing here should be relied on
 for security decisions.
 
@@ -21,14 +21,14 @@ non-public data.
 
 ## Technology
 
-- Python (Flask) on Azure App Service
+- Python (Flask), packaged as a container and run on Azure Container Apps
 - Azure SQL Database
 - A language model deployed in Microsoft Foundry
 - Managed identity and Microsoft Entra ID sign-in (no passwords in code)
 
 ## Repository layout
 
-- `prototype/`: the web app (`app.py`, `requirements.txt`)
+- `prototype/`: the web app (`app.py`, `requirements.txt`, `Dockerfile`)
 
 ## Run locally
 

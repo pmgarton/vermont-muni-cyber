@@ -1,6 +1,6 @@
 """Vermont Municipal Cybersecurity Assistant: prototype web app.
 
-Step 1: a single page that proves the app is deployed and running on Azure App Service.
+Step 1: a single page that proves the app is deployed and running on Azure.
 """
 from datetime import datetime, timezone
 
@@ -27,7 +27,7 @@ def home():
 </head>
 <body>
   <h1>Vermont Municipal Cybersecurity Assistant</h1>
-  <p class="note"><strong>Prototype.</strong> Step 1 of 5: the page is deployed and running on Azure App Service.
+  <p class="note"><strong>Prototype.</strong> Step 1 of 5: the page is deployed and running on Azure.
   No advisories are shown yet.</p>
   <footer>Page generated {now}. Not an official State of Vermont service.</footer>
 </body>
