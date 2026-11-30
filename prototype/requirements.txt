@@ -1,2 +1,4 @@
 flask
 gunicorn
+mssql-python
+python-dotenv
