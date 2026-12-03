@@ -2,3 +2,5 @@ flask
 gunicorn
 mssql-python
 python-dotenv
+anthropic
+azure-identity
