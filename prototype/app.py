@@ -238,6 +238,66 @@ def read_cards():
         return False, "The cards could not be read. The table may not have been created yet.", []
 
 
+def read_ms_handled():
+    """Return (ok, rows) of Microsoft items marked 'Customer Action Required:
+    No' in the releases read. Each row ends with True when the item matched
+    the town profile and would otherwise have been shown. Never raises."""
+    if not CONNECTION_STRING:
+        return False, []
+    try:
+        from mssql_python import connect
+
+        conn = connect(CONNECTION_STRING)
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT a.date_published, a.cve_id, a.product, a.title, a.severity, "
+                "a.source_url, CASE WHEN EXISTS (SELECT 1 FROM dbo.screening_results AS r "
+                "WHERE r.cve_id = a.cve_id AND r.note LIKE 'set aside%' AND r.run_id = "
+                "(SELECT MAX(id) FROM dbo.refresh_runs WHERE status = 'ok' AND kept_count IS NOT NULL)) "
+                "THEN 1 ELSE 0 END "
+                "FROM dbo.advisories AS a WHERE a.source = 'msrc' AND a.customer_action = 'No' "
+                "ORDER BY 7 DESC, CASE a.severity WHEN 'Critical' THEN 0 WHEN 'Important' THEN 1 ELSE 2 END, "
+                "a.date_published DESC, a.cve_id"
+            )
+            rows = [tuple(row) for row in cursor.fetchall()]
+        finally:
+            conn.close()
+        return True, rows
+    except Exception:
+        app.logger.exception("Microsoft-handled items could not be read")
+        return False, []
+
+
+def _handled_html(ok, rows):
+    if not ok:
+        return ('<p class="warn">The list of items Microsoft has fixed on its side '
+                'could not be read.</p>')
+    if not rows:
+        return ('<p class="small">No items in the Microsoft releases read are marked '
+                '"Customer Action Required: No".</p>')
+    flagged = sum(1 for row in rows if row[6])
+    body = "".join(
+        f'<tr><td>{escape("" if r[0] is None else str(r[0]))}</td>'
+        f'<td><a href="{escape(r[5] or "")}" rel="noopener noreferrer">{escape(r[1])}</a></td>'
+        f'<td>{escape(r[2] or "")}</td><td>{escape(r[3] or "")}</td>'
+        f'<td>{escape(r[4] or "")}</td>'
+        f'<td>{"Yes" if r[6] else ""}</td></tr>'
+        for r in rows
+    )
+    noun = "item" if len(rows) == 1 else "items"
+    return f"""
+  <details class="handled">
+    <summary>No action needed: {len(rows)} {noun} Microsoft has fixed on its side (show)</summary>
+    <p class="small">Microsoft applies these fixes to its own online services, so there is nothing for a
+    town to install. They are listed for completeness, in Microsoft's own words; no AI text is used here.
+    {flagged} of them matched the town profile and would otherwise have appeared as a notice
+    (marked "Yes" in the last column).</p>
+    <table><thead><tr><th>Published</th><th>CVE</th><th>Product</th><th>Microsoft's title</th>
+    <th>Microsoft rating</th><th>Would otherwise have been shown</th></tr></thead><tbody>{body}</tbody></table>
+  </details>"""
+
+
 def _card_html(card):
     (rank, urgency, headline, what_happened, affects_us, what_to_do, technical,
      links, cve_list, generation_id, created_at, model_reported, kind) = card
@@ -369,6 +429,7 @@ def home():
     cards_ok, cards_message, card_rows = read_cards()
     cards_class = "ok" if cards_ok else "warn"
     cards_html = "".join(_card_html(card) for card in card_rows)
+    handled_html = _handled_html(*read_ms_handled())
     model_ok, model_message, model_detail = ask_model()
     model_class = "ok" if model_ok else "warn"
     return f"""<!doctype html>
@@ -399,6 +460,10 @@ def home():
                       letter-spacing: .03em; color: #2E7D7A; margin: .6rem 0 0; }}
     .card.urgent .urgency {{ color: #8A5A12; }}
     details {{ margin: .5rem 0; }}
+    details.handled {{ border: 1px solid #C9D3DE; border-left: 6px solid #8795A6; border-radius: 4px;
+                       background: #F4F6F8; padding: .5rem 1.1rem; margin: 1rem 0; }}
+    details.handled summary {{ color: #3A4654; }}
+    details.handled table {{ background: #fff; }}
     summary {{ cursor: pointer; color: #1F3A5F; font-weight: 600; }}
     pre {{ white-space: pre-wrap; word-wrap: break-word; background: #F4F6F8;
            border: 1px solid #C9D3DE; padding: .75rem; font-size: .82rem; }}
@@ -426,6 +491,10 @@ def home():
   notice is regenerated only when a hash of its source, prompt and model changes.</p>
   <p class="{cards_class}">{escape(cards_message)}</p>
   {cards_html}
+  {handled_html}
+  <p class="tech">The collapsed list above is read straight from <code>dbo.advisories</code>: every
+  Microsoft-issued CVE whose CVRF record carries "Customer Action Required: No". The screening sets these
+  aside unless the CVE is also in the CISA catalog.</p>
   <h2>How these were chosen</h2>
   <p class="tech">Deterministic Python, no model involved (<code>screening.py</code>). Rows from both sources
   are merged on CVE ID, matched to <code>town_profile.json</code> by vendor and whole-word product terms,
