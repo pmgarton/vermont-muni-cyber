@@ -1,0 +1,254 @@
+"""Match advisories across sources and screen them against the town profile.
+
+Pure functions: no database and no network here, so the rules can be tested
+and read on their own.
+
+The keep rule (agreed 2026-11):
+    an item is kept when it matches the town profile
+    AND (it is in the CISA KEV catalog
+         OR Microsoft reports it as exploited
+         OR Microsoft rates it Critical).
+
+Practical additions (2026-12-04):
+    - only items published in the last `lookback_days` days are considered;
+    - items Microsoft marks "Customer Action Required: No" (fixed on
+      Microsoft's side, nothing for a town to do) are set aside, unless
+      they are in the CISA KEV catalog;
+    - Microsoft's own monthly fixes for the products listed in
+      `microsoft_monthly_items` are combined into one card per monthly
+      release, so a town gets one "install this month's updates" card
+      instead of dozens of similar ones;
+    - cards are ranked (known ransomware use or Microsoft-confirmed
+      exploitation first, then other CISA KEV items, then the rest; within
+      each group newest first, then highest severity score) and the top
+      `max_cards` are kept.
+"""
+import json
+import os
+import re
+from datetime import date, timedelta
+
+PROFILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "town_profile.json")
+
+
+def load_profile(path=PROFILE_PATH):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _has_term(term, text):
+    """True when term appears in text as whole words, ignoring case."""
+    return re.search(r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z0-9])",
+                     text, re.IGNORECASE) is not None
+
+
+def merge_by_cve(records):
+    """Combine the per-source rows for each CVE into one item.
+
+    `records` are dictionaries with the advisory fields (source, cve_id,
+    title, vendor, product, description, severity, exploited,
+    date_published, cvss_base, source_url, ...). Values may be text.
+    """
+    items = {}
+    for record in records:
+        cve = record["cve_id"]
+        item = items.setdefault(cve, {
+            "cve_id": cve, "sources": [], "in_kev": False, "ms_exploited": False,
+            "severity": "", "cvss_base": "", "title": "", "vendor": "",
+            "product": "", "kev_description": "", "ms_description": "",
+            "kev_date": "", "ms_date": "", "kev_due_date": "",
+            "ransomware_use": "", "required_action": "", "links": [],
+            "customer_action": "", "ms_release": "", "reference_notes": "",
+        })
+        source = record["source"]
+        item["sources"].append(source)
+        exploited = str(record.get("exploited") or "") in ("1", "True", "true")
+        link = record.get("source_url") or ""
+        if link and link not in item["links"]:
+            item["links"].append(link)
+        if source == "cisa_kev":
+            item["in_kev"] = True
+            item["kev_date"] = str(record.get("date_published") or "")[:10]
+            item["kev_due_date"] = str(record.get("due_date") or "")[:10]
+            item["kev_description"] = record.get("description") or ""
+            item["ransomware_use"] = record.get("ransomware_use") or ""
+            item["required_action"] = record.get("required_action") or ""
+            item["reference_notes"] = record.get("reference_notes") or ""
+            # Microsoft's own wording wins for title and product when present.
+            item["title"] = item["title"] or (record.get("title") or "")
+            item["vendor"] = item["vendor"] or (record.get("vendor") or "")
+            item["product"] = item["product"] or (record.get("product") or "")
+        elif source == "msrc":
+            item["ms_exploited"] = exploited
+            item["severity"] = record.get("severity") or ""
+            item["cvss_base"] = str(record.get("cvss_base") or "")
+            item["ms_date"] = str(record.get("date_published") or "")[:10]
+            item["ms_description"] = record.get("description") or ""
+            item["customer_action"] = record.get("customer_action") or ""
+            item["ms_release"] = record.get("source_release") or ""
+            item["title"] = record.get("title") or item["title"]
+            item["vendor"] = record.get("vendor") or item["vendor"]
+            item["product"] = record.get("product") or item["product"]
+    for item in items.values():
+        item["newest_date"] = max(item["kev_date"], item["ms_date"])
+    return list(items.values())
+
+
+def match_profile(item, profile):
+    """Return (profile_item_id, profile_item_name, matched_on) for the first
+    profile entry this item matches, or None."""
+    vendor = item.get("vendor") or ""
+    text = f"{item.get('product') or ''} | {item.get('title') or ''}"
+    # Exclusions also look at the descriptions, where details such as
+    # "plugin for a web-hosting control panel" appear.
+    wider = " | ".join([text, item.get("kev_description") or "", item.get("ms_description") or ""])
+    for entry in profile["items"]:
+        if any(_has_term(term, wider) for term in entry.get("exclude", [])):
+            continue
+        for rule in entry["rules"]:
+            rule_vendor = rule.get("vendor")
+            if rule_vendor and not _has_term(rule_vendor, vendor):
+                continue
+            terms = rule.get("terms")
+            if not terms:
+                return entry["id"], entry["name"], f"vendor {rule_vendor}"
+            for term in terms:
+                if _has_term(term, text):
+                    return entry["id"], entry["name"], f"term '{term}'"
+    return None
+
+
+def rule_reasons(item):
+    """The parts of the keep rule this item satisfies, as short labels."""
+    reasons = []
+    if item["in_kev"]:
+        reasons.append("in CISA KEV")
+    if item["ms_exploited"]:
+        reasons.append("Microsoft reports exploited")
+    if item["severity"] == "Critical":
+        reasons.append("Microsoft rates Critical")
+    return reasons
+
+
+def _score(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+SERVICE_SIDE_NOTE = "set aside: Microsoft says no customer action is required"
+
+
+def _card_sort(cards):
+    """Most urgent tier first, then newest, then highest severity score.
+
+    Tier 2: known ransomware use, or Microsoft confirms exploitation.
+    Tier 1: in the CISA Known Exploited Vulnerabilities catalog.
+    Tier 0: everything else that passed the keep rule.
+    """
+    cards.sort(key=lambda c: c["card_key"])
+    cards.sort(key=lambda c: c["top_score"], reverse=True)
+    cards.sort(key=lambda c: c["newest_date"], reverse=True)
+    cards.sort(key=lambda c: c["tier"], reverse=True)
+
+
+def build_cards(passed, profile):
+    """Group the items that passed the keep rule into cards.
+
+    Microsoft's monthly fixes for everyday products become one card per
+    release (card_key 'microsoft-<release>'); every other item is its own
+    card (card_key = the CVE id).
+    """
+    monthly_ids = set(profile.get("microsoft_monthly_items", []))
+    groups = {}
+    for item in passed:
+        monthly = (
+            "msrc" in item["sources"] and item["ms_release"]
+            and item["profile_item_id"] in monthly_ids
+        )
+        if monthly:
+            key, kind = f"microsoft-{item['ms_release']}", "microsoft_monthly"
+        else:
+            key, kind = item["cve_id"], "single"
+        card = groups.setdefault(key, {"card_key": key, "kind": kind, "members": []})
+        card["members"].append(item)
+    cards = list(groups.values())
+    for card in cards:
+        members = card["members"]
+        members.sort(key=lambda m: m["cve_id"])
+        members.sort(key=lambda m: _score(m["cvss_base"]), reverse=True)
+        members.sort(key=lambda m: m["in_kev"] or m["ms_exploited"], reverse=True)
+        card["exploited"] = any(m["in_kev"] or m["ms_exploited"] for m in members)
+        if any(m["ransomware_use"] == "Known" or m["ms_exploited"] for m in members):
+            card["tier"] = 2
+        elif card["exploited"]:
+            card["tier"] = 1
+        else:
+            card["tier"] = 0
+        card["newest_date"] = max(m["newest_date"] for m in members)
+        card["top_score"] = max(_score(m["cvss_base"]) for m in members)
+        card["rank"] = 0
+    _card_sort(cards)
+    return cards
+
+
+def screen(records, profile, today=None):
+    """Apply the profile, the lookback window, the keep rule, the grouping
+    into cards and the ranking.
+
+    Returns (results, cards, counts).
+      results: one dictionary per item that matched the profile inside the
+               window, with passed_rule, reasons, card_key, rank (the rank of
+               its card, 0 when not kept) and kept.
+      cards:   the kept cards in rank order, each with its member items.
+      counts:  a summary for the run record.
+    """
+    today = today or date.today()
+    cutoff = (today - timedelta(days=int(profile["lookback_days"]))).isoformat()
+    merged = merge_by_cve(records)
+
+    in_window = [item for item in merged if item["newest_date"] >= cutoff]
+    results = []
+    set_aside = 0
+    for item in in_window:
+        match = match_profile(item, profile)
+        if match is None:
+            continue
+        reasons = rule_reasons(item)
+        service_side = item["customer_action"] == "No" and not item["in_kev"]
+        if service_side and reasons:
+            set_aside += 1
+        result = dict(item)
+        result.update(
+            profile_item_id=match[0], profile_item_name=match[1],
+            matched_on=match[2], reasons=reasons,
+            passed_rule=bool(reasons) and not service_side,
+            note=SERVICE_SIDE_NOTE if (service_side and reasons) else "",
+            card_key="", rank=0, kept=False,
+        )
+        results.append(result)
+
+    passed = [r for r in results if r["passed_rule"]]
+    all_cards = build_cards(passed, profile)
+    cards = all_cards[: int(profile["max_cards"])]
+    for position, card in enumerate(cards, start=1):
+        card["rank"] = position
+        for member in card["members"]:
+            member["rank"] = position
+            member["kept"] = True
+            member["card_key"] = card["card_key"]
+
+    results.sort(key=lambda r: (not r["kept"], r["rank"], not r["passed_rule"], r["cve_id"]))
+    counts = {
+        "distinct_cves": len(merged),
+        "in_window": len(in_window),
+        "matched_profile": len(results),
+        "passed_rule": len(passed),
+        "set_aside": set_aside,
+        "cards_possible": len(all_cards),
+        "cards": len(cards),
+        "kept": sum(1 for r in results if r["kept"]),
+        "cutoff": cutoff,
+    }
+    return results, cards, counts

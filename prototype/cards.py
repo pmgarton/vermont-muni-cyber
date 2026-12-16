@@ -1,0 +1,232 @@
+"""Write a plain-language card for each kept item, using the model in
+Microsoft Foundry.
+
+The model only rewrites what the sources say. Which items get a card, their
+order and their urgency label are decided by the rules in screening.py, not
+by the model.
+"""
+import hashlib
+import json
+import os
+import re
+import time
+
+PROMPT_VERSION = "cards-v2 (2026-12-04)"
+FOUNDRY_BASE_URL = os.getenv("FOUNDRY_BASE_URL", "")
+MODEL_DEPLOYMENT = os.getenv("MODEL_DEPLOYMENT", "")
+FOUNDRY_TOKEN_SCOPE = "https://ai.azure.com/.default"
+MAX_OUTPUT_TOKENS = 2500
+MAX_MEMBERS_IN_PROMPT = 12
+
+RULE_TEXT = (
+    "Keep rule: the item matches the town profile AND (it is in the CISA Known "
+    "Exploited Vulnerabilities catalog OR Microsoft reports it exploited OR "
+    "Microsoft rates it Critical). Items published before the lookback window "
+    "are not considered. Items Microsoft marks 'Customer Action Required: No' "
+    "are set aside unless they are in the CISA catalog. Microsoft's monthly "
+    "fixes for everyday products are combined into one card per release. "
+    "Cards are ranked: known ransomware use or Microsoft-confirmed exploitation "
+    "first, then other items in the CISA catalog, then the rest; within each "
+    "group newest first, then highest severity score; the top cards up to the "
+    "limit are kept. The urgency label follows the same three groups."
+)
+
+SYSTEM_PROMPT = """You write short security notices for small Vermont town offices.
+
+You will be given SOURCE text taken from public advisories (the CISA Known Exploited Vulnerabilities catalog and Microsoft security updates). Rewrite it as one notice with two layers:
+- a plain layer for town staff such as a town clerk, who are not technical;
+- a technical layer for the town's IT vendor.
+
+Rules you must follow:
+1. Use only what the SOURCE says. Do not add facts, version numbers, dates, steps or product names that are not in the SOURCE. If the SOURCE does not say something, do not guess.
+1a. Do not add advice, precautions or tips of your own (for example about browsing habits, passwords, backups or record keeping). The only actions you may give are: ask the IT vendor to check whether the town uses the product, and carry out the action the SOURCE itself requires.
+1b. Mention ransomware only if the SOURCE contains the line "Known use in ransomware campaigns: Known".
+2. You do not know what any particular town runs. Never say a town is or is not affected. Say what kind of product is involved and that the town or its IT vendor should check whether they use it.
+3. Plain layer: everyday words, short sentences, no acronyms unless explained, no jargon. A reader with no technical background must understand it.
+4. Do not use em dashes or en dashes as punctuation. Use commas, colons, semicolons, parentheses or separate sentences.
+5. Do not exaggerate. Do not use alarming language beyond what the SOURCE supports.
+6. Keep identifiers such as CVE numbers out of the plain layer; put them in the technical layer.
+7. Write the headline in sentence case: capitalise only the first word and proper names.
+8. When the SOURCE is Microsoft's monthly security updates combined into one notice, write about the release as a whole. In the technical layer give the counts and the product families, and name at most three CVE identifiers, choosing those known to be exploited first. Do not list every fix.
+9. Be brief. The whole reply must stay well under 600 words.
+
+Reply with one JSON object and nothing else, with exactly these keys:
+{
+  "headline": "one line, at most 12 words, plain language",
+  "what_happened": "2 to 3 sentences for town staff",
+  "affects_us": "1 to 2 sentences on how to tell whether this matters to a town office",
+  "what_to_do": "2 to 3 sentences of plain next steps, including who to ask",
+  "technical": "3 to 6 sentences for the IT vendor: what is affected, the CVE identifiers given, the severity or exploitation status given, and the action the SOURCE requires"
+}"""
+
+
+def _member_block(member):
+    lines = [
+        f"CVE: {member['cve_id']}",
+        f"Vendor: {member['vendor']}",
+        f"Product: {member['product']}",
+        f"Title: {member['title']}",
+    ]
+    if member["in_kev"]:
+        lines.append(f"In CISA Known Exploited Vulnerabilities catalog: yes (added {member['kev_date']})")
+        if member["kev_description"]:
+            lines.append(f"CISA description: {member['kev_description']}")
+        if member["required_action"]:
+            lines.append(f"CISA required action: {member['required_action']}")
+        if member["kev_due_date"]:
+            lines.append(f"CISA due date for federal agencies: {member['kev_due_date']}")
+        if member["ransomware_use"] == "Known":
+            lines.append(f"Known use in ransomware campaigns: {member['ransomware_use']}")
+    if "msrc" in member["sources"]:
+        lines.append(f"Microsoft release: {member['ms_release']} (published {member['ms_date']})")
+        if member["severity"]:
+            lines.append(f"Microsoft severity rating: {member['severity']}")
+        if member["cvss_base"]:
+            lines.append(f"CVSS base score: {member['cvss_base']}")
+        lines.append(f"Microsoft reports exploited: {'yes' if member['ms_exploited'] else 'no'}")
+        if member["ms_description"]:
+            lines.append(f"Microsoft description: {member['ms_description']}")
+    return "\n".join(lines)
+
+
+def build_source_text(card):
+    """The exact text given to the model about this card."""
+    members = card["members"]
+    if card["kind"] == "single":
+        member = members[0]
+        return (
+            "Type of notice: a single vulnerability.\n"
+            f"Town profile category it matched: {member['profile_item_name']}\n"
+            + _member_block(member)
+        )
+
+    release = members[0]["ms_release"]
+    exploited = [m for m in members if m["in_kev"] or m["ms_exploited"]]
+    critical = [m for m in members if m["severity"] == "Critical"]
+    products = {}
+    for member in members:
+        products[member["product"]] = products.get(member["product"], 0) + 1
+    product_lines = [
+        f"- {name}: {count}"
+        for name, count in sorted(products.items(), key=lambda pair: (-pair[1], pair[0]))
+    ]
+    shown = members[:MAX_MEMBERS_IN_PROMPT]
+    parts = [
+        "Type of notice: Microsoft's monthly security updates, combined into one notice.",
+        f"Microsoft release: {release}",
+        f"Fixes in this notice that match the town profile and passed the keep rule: {len(members)}",
+        f"Of these, rated Critical by Microsoft: {len(critical)}",
+        f"Of these, known to be exploited (CISA catalog or Microsoft): {len(exploited)}",
+        "Fixes by product:",
+        *product_lines,
+        "",
+        f"Details of the {len(shown)} highest-priority fixes (known exploited first, then highest score):",
+    ]
+    for member in shown:
+        parts.extend(["", _member_block(member)])
+    return "\n".join(parts)
+
+
+def build_user_prompt(source_text):
+    return f"SOURCE\n------\n{source_text}\n------\nWrite the notice as the JSON object described."
+
+
+def source_hash(source_text):
+    """Changes when the source, the prompt or the model changes, which is
+    when a card must be written again."""
+    material = "\n".join([PROMPT_VERSION, MODEL_DEPLOYMENT, SYSTEM_PROMPT, source_text])
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def urgency_label(card):
+    """Set by rule, not by the model.
+
+    Act now:          known ransomware use, or Microsoft confirms exploitation.
+    Check this week:  in the CISA Known Exploited Vulnerabilities catalog.
+    Otherwise:        routine, with the month's updates.
+    """
+    if card["tier"] == 2:
+        return "Act now: attackers are already using this"
+    if card["tier"] == 1:
+        return "Check this week: this flaw has been used in attacks"
+    return "Install with this month's updates"
+
+
+def card_links(card):
+    links = []
+    for member in card["members"][:MAX_MEMBERS_IN_PROMPT]:
+        for link in member["links"]:
+            if link not in links:
+                links.append(link)
+        for link in re.findall(r"https?://[^\s;,]+", member.get("reference_notes") or ""):
+            if link not in links:
+                links.append(link)
+    return links[:15]
+
+
+_DASHES = re.compile(r"\s*[—–]\s*")
+_KEYS = ["headline", "what_happened", "affects_us", "what_to_do", "technical"]
+
+
+def parse_response(raw):
+    """Read the model's JSON reply. Returns a dictionary with the five text
+    fields, or raises ValueError."""
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("The reply did not contain a JSON object.")
+    data = json.loads(raw[start:end + 1])
+    fields = {}
+    for key in _KEYS:
+        value = data.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"The reply is missing '{key}'.")
+        # House style: no dash punctuation, whatever the model wrote.
+        fields[key] = _DASHES.sub(", ", value.strip())
+    return fields
+
+
+def make_client():
+    from anthropic import AnthropicFoundry
+    from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+
+    if not FOUNDRY_BASE_URL or not MODEL_DEPLOYMENT:
+        raise RuntimeError("No model is configured (FOUNDRY_BASE_URL, MODEL_DEPLOYMENT).")
+    provider = get_bearer_token_provider(DefaultAzureCredential(), FOUNDRY_TOKEN_SCOPE)
+    return AnthropicFoundry(
+        azure_ad_token_provider=provider, base_url=FOUNDRY_BASE_URL, timeout=120.0
+    )
+
+
+def generate(client, source_text):
+    """Send one request. Returns a dictionary describing what happened, for
+    the generation record. Never raises."""
+    user_prompt = build_user_prompt(source_text)
+    outcome = {
+        "user_prompt": user_prompt, "status": "failed", "error": "",
+        "raw_response": "", "model_reported": "", "input_tokens": 0,
+        "output_tokens": 0, "fields": None,
+    }
+    started = time.monotonic()
+    try:
+        response = client.messages.create(
+            model=MODEL_DEPLOYMENT,
+            max_tokens=MAX_OUTPUT_TOKENS,
+            system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": user_prompt}],
+        )
+        outcome["raw_response"] = "".join(
+            block.text for block in response.content if getattr(block, "type", "") == "text"
+        )
+        outcome["model_reported"] = str(response.model)
+        outcome["input_tokens"] = int(response.usage.input_tokens)
+        outcome["output_tokens"] = int(response.usage.output_tokens)
+        if getattr(response, "stop_reason", "") == "max_tokens":
+            raise ValueError(
+                f"The reply was cut off at the length limit ({MAX_OUTPUT_TOKENS} tokens)."
+            )
+        outcome["fields"] = parse_response(outcome["raw_response"])
+        outcome["status"] = "ok"
+    except Exception as error:
+        outcome["error"] = f"{type(error).__name__}: {error}"[:2000]
+    outcome["duration_ms"] = int((time.monotonic() - started) * 1000)
+    return outcome

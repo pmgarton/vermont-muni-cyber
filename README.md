@@ -1,4 +1,4 @@
-# Vermont Municipal Cybersecurity Assistant (prototype)
+# Municipal Cybersecurity Dashboard (prototype)
 
 A prototype web app that turns public cybersecurity advisories into a short,
 plain-language list for small-town staff who have no IT department.

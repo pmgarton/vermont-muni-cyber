@@ -1,0 +1,118 @@
+{
+  "profile_version": "generic-town draft 3 (2026-12-04)",
+  "description": "What a typical small Vermont town office is assumed to run. This is a generic profile, not an inventory of any real town. Edit the lists to correct it.",
+  "lookback_days": 45,
+  "max_cards": 10,
+  "microsoft_monthly_items": ["windows", "office", "exchange", "browsers"],
+  "items": [
+    {
+      "id": "windows",
+      "name": "Windows computers and servers",
+      "rules": [{"vendor": "Microsoft", "terms": ["Windows", "Remote Desktop", "Win32K", "DNS Server", "DHCP Server", "NTFS", "Kerberos", "NTLM", "Active Directory", "Print Spooler", "Desktop Window Manager", "Winlogon", "Winsock"]}],
+      "exclude": ["Xbox", "Hyper-V", "Azure", "Subsystem for Linux", "Windows Admin Center", "Mixed Reality"]
+    },
+    {
+      "id": "office",
+      "name": "Microsoft Office and Microsoft 365 apps",
+      "rules": [{"vendor": "Microsoft", "terms": ["Office", "Word", "Excel", "Outlook", "PowerPoint", "OneNote", "Access", "Teams", "OneDrive", "Microsoft 365"]}],
+      "exclude": ["SharePoint", "Visio", "Project", "Dynamics"]
+    },
+    {
+      "id": "exchange",
+      "name": "Microsoft Exchange email server",
+      "rules": [{"vendor": "Microsoft", "terms": ["Exchange Server", "Exchange"]}],
+      "exclude": []
+    },
+    {
+      "id": "browsers",
+      "name": "Web browsers (Edge, Chrome, Firefox)",
+      "rules": [
+        {"vendor": "Microsoft", "terms": ["Edge"]},
+        {"vendor": "Google", "terms": ["Chrome", "Chromium"]},
+        {"vendor": "Mozilla", "terms": ["Firefox"]}
+      ],
+      "exclude": []
+    },
+    {
+      "id": "pdf",
+      "name": "Adobe Acrobat and Reader",
+      "rules": [{"vendor": "Adobe", "terms": ["Acrobat", "Reader"]}],
+      "exclude": []
+    },
+    {
+      "id": "firewall_vpn",
+      "name": "Firewalls and remote-access (VPN) devices",
+      "rules": [
+        {"vendor": "Fortinet"},
+        {"vendor": "SonicWall"},
+        {"vendor": "WatchGuard"},
+        {"vendor": "Sophos", "terms": ["Firewall", "XG", "SFOS"]},
+        {"vendor": "Cisco", "terms": ["Adaptive Security Appliance", "ASA", "Firepower", "Secure Firewall", "AnyConnect", "Secure Client", "Small Business", "Meraki"]},
+        {"vendor": "Palo Alto", "terms": ["PAN-OS", "GlobalProtect"]}
+      ],
+      "exclude": []
+    },
+    {
+      "id": "remote_support",
+      "name": "Remote support tools used by IT vendors",
+      "rules": [
+        {"vendor": "ConnectWise"},
+        {"vendor": "TeamViewer"},
+        {"vendor": "AnyDesk"},
+        {"vendor": "Kaseya"},
+        {"vendor": "N-able"},
+        {"vendor": "SolarWinds", "terms": ["Web Help Desk", "Serv-U", "N-central"]}
+      ],
+      "exclude": []
+    },
+    {
+      "id": "backup",
+      "name": "Backup software and devices",
+      "rules": [
+        {"vendor": "Veeam"},
+        {"vendor": "Acronis"},
+        {"vendor": "Datto"}
+      ],
+      "exclude": ["cPanel", "Plesk", "WHM"]
+    },
+    {
+      "id": "small_office_network",
+      "name": "Small-office routers, Wi-Fi and network storage",
+      "rules": [
+        {"vendor": "Ubiquiti"},
+        {"vendor": "Netgear"},
+        {"vendor": "TP-Link"},
+        {"vendor": "D-Link"},
+        {"vendor": "Zyxel"},
+        {"vendor": "QNAP"},
+        {"vendor": "Synology"}
+      ],
+      "exclude": []
+    },
+    {
+      "id": "printers",
+      "name": "Printers and copiers",
+      "rules": [
+        {"vendor": "HP", "terms": ["LaserJet", "OfficeJet", "Printer", "MFP"]},
+        {"vendor": "Xerox"},
+        {"vendor": "Canon"},
+        {"vendor": "Brother"},
+        {"vendor": "Kyocera"},
+        {"vendor": "Lexmark"},
+        {"vendor": "Ricoh"}
+      ],
+      "exclude": []
+    },
+    {
+      "id": "phones_tablets",
+      "name": "Apple and Android phones, tablets and Macs",
+      "rules": [
+        {"vendor": "Apple"},
+        {"vendor": "Android"},
+        {"vendor": "Google", "terms": ["Android", "Pixel"]},
+        {"vendor": "Samsung", "terms": ["Mobile", "Android"]}
+      ],
+      "exclude": []
+    }
+  ]
+}
