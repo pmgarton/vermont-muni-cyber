@@ -11,7 +11,7 @@ import os
 import re
 import time
 
-PROMPT_VERSION = "cards-v2 (2026-12-04)"
+PROMPT_VERSION = "cards-v3 (2026-12-17)"
 FOUNDRY_BASE_URL = os.getenv("FOUNDRY_BASE_URL", "")
 MODEL_DEPLOYMENT = os.getenv("MODEL_DEPLOYMENT", "")
 FOUNDRY_TOKEN_SCOPE = "https://ai.azure.com/.default"
@@ -44,11 +44,12 @@ Rules you must follow:
 2. You do not know what any particular town runs. Never say a town is or is not affected. Say what kind of product is involved and that the town or its IT vendor should check whether they use it.
 3. Plain layer: everyday words, short sentences, no acronyms unless explained, no jargon. A reader with no technical background must understand it.
 4. Do not use em dashes or en dashes as punctuation. Use commas, colons, semicolons, parentheses or separate sentences.
-5. Do not exaggerate. Do not use alarming language beyond what the SOURCE supports.
+5. Do not exaggerate. Do not use alarming language beyond what the SOURCE supports, and do not add claims about how hidden or how damaging an attack would be.
 6. Keep identifiers such as CVE numbers out of the plain layer; put them in the technical layer.
 7. Write the headline in sentence case: capitalise only the first word and proper names.
-8. When the SOURCE is Microsoft's monthly security updates combined into one notice, write about the release as a whole. In the technical layer give the counts and the product families, and name at most three CVE identifiers, choosing those known to be exploited first. Do not list every fix.
-9. Be brief. The whole reply must stay well under 600 words.
+8. When the SOURCE is Microsoft's monthly security updates combined into one notice, write about the release as a whole. Use the counts exactly as the SOURCE gives them; for example, do not call all the fixes Critical unless the Critical count equals the total. In the technical layer give the counts and the product families, and name at most three CVE identifiers, choosing those known to be exploited first. Do not list every fix.
+9. If the SOURCE contains an "Older flaw:" line, say plainly in the plain layer that this is an older flaw, first catalogued in that year, that has only recently been added to the federal list of flaws used in attacks. Do not write as if the flaw were newly discovered.
+10. Be brief. The whole reply must stay well under 600 words.
 
 Reply with one JSON object and nothing else, with exactly these keys:
 {
@@ -58,6 +59,22 @@ Reply with one JSON object and nothing else, with exactly these keys:
   "what_to_do": "2 to 3 sentences of plain next steps, including who to ask",
   "technical": "3 to 6 sentences for the IT vendor: what is affected, the CVE identifiers given, the severity or exploitation status given, and the action the SOURCE requires"
 }"""
+
+
+OLDER_FLAW_YEARS = 2  # CVE year this many years or more before the CISA date
+
+
+def _age_line(cve_id, kev_date):
+    """A factual line, worked out by code from the CVE number, for flaws that
+    were catalogued years before CISA added them. Empty otherwise."""
+    match = re.match(r"CVE-(\d{4})-", cve_id or "")
+    if not match or not kev_date or len(kev_date) < 4 or not kev_date[:4].isdigit():
+        return ""
+    cve_year, kev_year = int(match.group(1)), int(kev_date[:4])
+    if kev_year - cve_year < OLDER_FLAW_YEARS:
+        return ""
+    return (f"Older flaw: this CVE number was assigned in {cve_year}; CISA added it to the "
+            f"catalog in {kev_year}, so it is an older flaw only recently confirmed as used in attacks.")
 
 
 def _member_block(member):
@@ -77,6 +94,9 @@ def _member_block(member):
             lines.append(f"CISA due date for federal agencies: {member['kev_due_date']}")
         if member["ransomware_use"] == "Known":
             lines.append(f"Known use in ransomware campaigns: {member['ransomware_use']}")
+        age_line = _age_line(member["cve_id"], member["kev_date"])
+        if age_line:
+            lines.append(age_line)
     if "msrc" in member["sources"]:
         lines.append(f"Microsoft release: {member['ms_release']} (published {member['ms_date']})")
         if member["severity"]:

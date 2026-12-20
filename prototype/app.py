@@ -7,6 +7,7 @@ Step 3: the page shows a reply from a model deployed in Microsoft Foundry,
 also signed in with Microsoft Entra authentication (no API key).
 """
 import os
+import re
 from datetime import datetime, timezone
 
 from flask import Flask
@@ -368,6 +369,7 @@ def ask_model():
         text = "".join(
             block.text for block in response.content if getattr(block, "type", "") == "text"
         ).strip()
+        text = re.sub(r"\s*[\u2014\u2013]\s*", ", ", text)  # house style: no dash punctuation
         asked_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         detail = (
             f"Deployment: {MODEL_DEPLOYMENT}. Model reported: {response.model}. "
@@ -502,7 +504,8 @@ def home():
   written to <code>dbo.screening_results</code> with its reasons, so the decision trail can be queried.</p>
   <p class="small">Keep rule: the item matches the town profile and (it is in the CISA Known Exploited
   Vulnerabilities catalog, or Microsoft reports it exploited, or Microsoft rates it Critical). Fixes Microsoft
-  applies on its own side are set aside, and Microsoft's monthly fixes are combined into one notice. Notices
+  applies on its own side are set aside. Microsoft's monthly fixes are combined into one notice, and only the
+  newest month is shown, because Windows and Office updates are cumulative. Notices
   are ranked: known ransomware use or Microsoft-confirmed exploitation first, then other items in the CISA
   catalog, then the rest; newest first within each group.</p>
   <p class="{screen_class}">{escape(screen_message)}</p>

@@ -138,6 +138,7 @@ def _score(value):
 
 
 SERVICE_SIDE_NOTE = "set aside: Microsoft says no customer action is required"
+SUPERSEDED_NOTE = "superseded: a newer Microsoft monthly release is shown; its updates include this fix"
 
 
 def _card_sort(cards):
@@ -153,12 +154,29 @@ def _card_sort(cards):
     cards.sort(key=lambda c: c["tier"], reverse=True)
 
 
+def _newest_monthly_only(cards):
+    """Keep only the newest Microsoft monthly card. Windows and Office updates
+    are cumulative, so installing the newest release also installs the
+    earlier months' fixes; showing two months would ask towns to do the same
+    work twice. Items in older releases stay in the screening results with a
+    note saying why they were not shown."""
+    monthly = [c for c in cards if c["kind"] == "microsoft_monthly"]
+    if len(monthly) < 2:
+        return cards
+    newest = max(monthly, key=lambda c: max(m["ms_date"] for m in c["members"]))
+    for card in monthly:
+        if card is not newest:
+            for member in card["members"]:
+                member["note"] = SUPERSEDED_NOTE
+    return [c for c in cards if c["kind"] != "microsoft_monthly" or c is newest]
+
+
 def build_cards(passed, profile):
     """Group the items that passed the keep rule into cards.
 
     Microsoft's monthly fixes for everyday products become one card per
-    release (card_key 'microsoft-<release>'); every other item is its own
-    card (card_key = the CVE id).
+    release (card_key 'microsoft-<release>'), and only the newest release's
+    card is kept; every other item is its own card (card_key = the CVE id).
     """
     monthly_ids = set(profile.get("microsoft_monthly_items", []))
     groups = {}
@@ -174,6 +192,7 @@ def build_cards(passed, profile):
         card = groups.setdefault(key, {"card_key": key, "kind": kind, "members": []})
         card["members"].append(item)
     cards = list(groups.values())
+    cards = _newest_monthly_only(cards)
     for card in cards:
         members = card["members"]
         members.sort(key=lambda m: m["cve_id"])
