@@ -165,6 +165,28 @@ _INSERT_RUN_CARD = (
 _INSERT_TAG = "INSERT INTO dbo.card_tags (run_id, card_key, category_id, maker_id) VALUES (?, ?, ?, ?)"
 
 
+def _with_heartbeat(function, *args):
+    """Run a slow call (a model request can take minutes with retries) while
+    printing a line every 30 seconds. Azure drops an operator's exec session
+    that prints nothing for a couple of minutes, which ends the refresh."""
+    import threading
+
+    done = threading.Event()
+
+    def beat():
+        waited = 0
+        while not done.wait(30):
+            waited += 30
+            print(f"      still waiting for the model ({waited} s)...", flush=True)
+
+    ticker = threading.Thread(target=beat, daemon=True)
+    ticker.start()
+    try:
+        return function(*args)
+    finally:
+        done.set()
+
+
 def _link_card(cursor, run_id, card_key, card_id):
     """Record which stored card text belongs to this run's notice, so the
     page shows exactly that version even while a later run is writing."""
@@ -206,7 +228,7 @@ def write_cards(cursor, run_id, started_by, kept_cards, profile_version):
             continue
         # A reply that is not valid JSON is retried once; both attempts are recorded.
         for attempt in (1, 2):
-            outcome = cards.generate(client, source_text)
+            outcome = _with_heartbeat(cards.generate, client, source_text)
             cursor.execute(_INSERT_GENERATION, (
                 run_id, card["card_key"], started_by[:200], outcome["duration_ms"],
                 outcome["status"], outcome["error"], cards.RULE_TEXT,
@@ -328,7 +350,7 @@ def screen_and_write(cursor, run_id, started_by, with_cards):
         print("Cards skipped (--no-cards).")
         return
     print("Model check...")
-    check = cards.model_check()
+    check = _with_heartbeat(cards.model_check)
     print(f"  {'ok' if check['ok'] else 'FAILED: ' + check.get('error', '')}")
     cursor.execute("UPDATE dbo.refresh_runs SET model_check = ? WHERE id = ?",
                    (json.dumps(check, ensure_ascii=False), run_id))
