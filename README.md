@@ -28,8 +28,6 @@ and nothing here should be relied on for security decisions.
 Only public sources are used; none needs an account or key. The app holds no
 town-specific or non-public data.
 
-
-
 ## Technology
 
 - Python (Flask, gunicorn), packaged as a container and run on Azure Container Apps
@@ -37,6 +35,11 @@ town-specific or non-public data.
 - A Claude model deployed in Microsoft Foundry
 - The app reaches the database and the model with its managed identity: no
   passwords or keys in the code, the image or the configuration
+- The page sets a Content-Security-Policy: only its own panel script may run, and
+  it may not connect anywhere or submit forms
+
+A one-page diagram of the Azure resources, how information moves between them, and
+the code files is in [docs/Azure_and_Code_Resources.pdf](docs/Azure_and_Code_Resources.pdf).
 
 ## Repository layout
 
@@ -49,14 +52,25 @@ town-specific or non-public data.
 - `prototype/refresh.py`: the refresh run, started by an operator
 - `prototype/sql/`: table scripts, run by an administrator in order
 - `prototype/device_catalogue.json`: kinds of equipment, makers, matching rules and presets
+- `prototype/db_setup.py`: one-time database setup for the app's managed identity
+- `prototype/Dockerfile`, `prototype/requirements.txt`: the container image and its Python packages
+- `docs/Azure_and_Code_Resources.pdf`: one-page diagram of the Azure resources and the code
 
 ## Refresh
 
-A refresh is started from the command line, never from the page:
+A refresh is started from the command line, never from the page. It runs in the
+background inside the container, so a dropped connection does not stop it. Keep the
+app awake (minimum one replica) until the log says it has finished:
 
 ```bash
-az containerapp exec -n <app> -g <resource-group> --command "python refresh.py"
+az containerapp update -n <app> -g <resource-group> --min-replicas 1 -o none
+az containerapp exec -n <app> -g <resource-group> --command "python refresh.py --detach"
+az containerapp exec -n <app> -g <resource-group> --command "python refresh.py --log"
+az containerapp update -n <app> -g <resource-group> --min-replicas 0 -o none
 ```
+
+Other options: `--screen-only` re-screens stored advisories without downloading
+(for example after editing the catalogue); `--no-cards` stops before calling the model.
 
 ## License
 

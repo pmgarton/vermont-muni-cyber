@@ -1,4 +1,4 @@
-# This repository holds code and READMEs only.
+# This repository holds code, READMEs and one resources PDF (docs/) only.
 
 # Internal working material: never commit
 reference/
@@ -10,6 +10,8 @@ daily_work_log/
 data/
 AGENDA_LOG.md
 *.pdf
+# The one document shared in the repository: the Azure and code resources summary.
+!docs/Azure_and_Code_Resources.pdf
 *.docx
 *.xlsx
 
