@@ -11,7 +11,7 @@ import os
 import re
 import time
 
-PROMPT_VERSION = "cards-v4 (2026-12-20)"
+PROMPT_VERSION = "cards-v5 (2026-12-21)"
 FOUNDRY_BASE_URL = os.getenv("FOUNDRY_BASE_URL", "")
 MODEL_DEPLOYMENT = os.getenv("MODEL_DEPLOYMENT", "")
 FOUNDRY_TOKEN_SCOPE = "https://ai.azure.com/.default"
@@ -19,20 +19,22 @@ MAX_OUTPUT_TOKENS = 2500
 MAX_MEMBERS_IN_PROMPT = 12
 
 RULE_TEXT = (
-    "Keep rule: the item matches the town profile AND (it is in the CISA Known "
+    "Keep rule: the item matches the device catalogue AND (it is in the CISA Known "
     "Exploited Vulnerabilities catalog OR Microsoft reports it exploited OR "
     "Microsoft rates it Critical OR Cisco, Fortinet or Palo Alto Networks rates it "
     "Critical or High or reports it exploited OR MS-ISAC rates the risk to small "
-    "government entities High). NIST NVD scores are used only for ranking. "
-    "Items published before the lookback window "
-    "are not considered. Items Microsoft marks 'Customer Action Required: No' "
-    "are set aside unless they are in the CISA catalog. Microsoft's monthly "
-    "fixes for everyday products are combined into one card, newest release only; "
-    "a vendor or MS-ISAC advisory covering several CVEs is one card. "
-    "Cards are ranked: known ransomware use or exploitation confirmed by Microsoft or the vendor "
-    "first, then other items in the CISA catalog, then the rest; within each "
-    "group newest first, then highest severity score; the top cards up to the "
-    "limit are kept. The urgency label follows the same three groups."
+    "government entities High; the MS-ISAC rating does not apply to Microsoft's own "
+    "fixes). NIST NVD scores are used only for ranking. Items published before the "
+    "lookback window are not considered. Items Microsoft marks 'Customer Action "
+    "Required: No' are set aside unless they are in the CISA catalog. Microsoft's "
+    "fixes are combined into one card per update family (Windows, Office, Exchange, "
+    "Edge), newest release of each family only; a vendor or MS-ISAC advisory "
+    "covering several CVEs is one card. Every card is ranked: known ransomware use or "
+    "exploitation confirmed by Microsoft or the vendor first, then other items in the "
+    "CISA catalog, then the rest; within each group newest first, then highest "
+    "severity score. All cards are listed; AI-written text goes to the top cards, "
+    "every exploited card and the most urgent card for each category and maker, up to "
+    "the AI budget. The urgency label follows the same three groups."
 )
 
 SYSTEM_PROMPT = """You write short security notices for small Vermont town offices.
@@ -45,13 +47,13 @@ Rules you must follow:
 1. Use only what the SOURCE says. Do not add facts, version numbers, dates, steps or product names that are not in the SOURCE. If the SOURCE does not say something, do not guess.
 1a. Do not add advice, precautions or tips of your own (for example about browsing habits, passwords, backups or record keeping). The only actions you may give are: ask the IT vendor to check whether the town uses the product, and carry out the action the SOURCE itself requires.
 1b. Mention ransomware only if the SOURCE contains the line "Known use in ransomware campaigns: Known".
-2. You do not know what any particular town runs. Never say a town is or is not affected. Say what kind of product is involved and that the town or its IT vendor should check whether they use it.
+2. You do not know what any particular town runs. Never say a town is or is not affected. Say what kind of product is involved and that the town or its IT vendor should check whether they use it. The notice will be shown to towns that chose this kind of equipment, so do not refer to a town profile.
 3. Plain layer: everyday words, short sentences, no acronyms unless explained, no jargon. A reader with no technical background must understand it.
 4. Do not use em dashes or en dashes as punctuation. Use commas, colons, semicolons, parentheses or separate sentences.
 5. Do not exaggerate. Do not use alarming language beyond what the SOURCE supports, and do not add claims about how hidden or how damaging an attack would be.
 6. Keep identifiers such as CVE numbers out of the plain layer; put them in the technical layer.
 7. Write the headline in sentence case: capitalise only the first word and proper names.
-8. When the SOURCE is Microsoft's monthly security updates combined into one notice, write about the release as a whole. Use the counts exactly as the SOURCE gives them; for example, do not call all the fixes Critical unless the Critical count equals the total. In the technical layer give the counts and the product families, and name at most three CVE identifiers, choosing those known to be exploited first. Do not list every fix.
+8. When the SOURCE is Microsoft's monthly security updates for one product family combined into one notice, write about that family's updates as a whole and name the family (for example Windows, or Office and Microsoft 365). Use the counts exactly as the SOURCE gives them; for example, do not call all the fixes Critical unless the Critical count equals the total. In the technical layer give the counts and the product families, and name at most three CVE identifiers, choosing those known to be exploited first. Do not list every fix.
 9. If the SOURCE contains an "Older flaw:" line, say plainly in the plain layer that this is an older flaw, first catalogued in that year, that has only recently been added to the federal list of flaws used in attacks. Do not write as if the flaw were newly discovered.
 10. When the SOURCE is one vendor or MS-ISAC advisory covering several vulnerabilities, write about the advisory as a whole and name at most three CVE identifiers in the technical layer.
 11. Say a flaw is being used in attacks only if the SOURCE says so (CISA catalog, Microsoft, or the vendor reports it exploited). A severity rating alone does not mean attacks are happening.
@@ -105,21 +107,24 @@ def _member_block(member):
         age_line = _age_line(member["cve_id"], member["kev_date"])
         if age_line:
             lines.append(age_line)
-    if member.get("vendor_sources"):
-        vendor_name = member.get("vendor_name") or member["vendor"]
-        lines.append(f"{vendor_name} security advisory: {member.get('advisory_id', '')} "
-                     f"(published {member.get('vendor_date', '')})")
-        if member.get("vendor_title") and member["vendor_title"] != member["title"]:
-            lines.append(f"{vendor_name} advisory title: {member['vendor_title']}")
-        if member.get("vendor_severity"):
-            lines.append(f"{vendor_name} severity rating: {member['vendor_severity']}")
-        if member.get("vendor_score"):
-            lines.append(f"{vendor_name} CVSS base score: {member['vendor_score']}")
-        lines.append(f"{vendor_name} reports exploited: {'yes' if member.get('vendor_exploited') else 'no'}")
-        if member.get("vendor_description"):
-            lines.append(f"{vendor_name} description: {member['vendor_description'][:1500]}")
-        if member.get("vendor_action"):
-            lines.append(f"{vendor_name} solution: {member['vendor_action'][:800]}")
+    # One block per vendor advisory, each with its own rating, exploitation
+    # status and wording, so no vendor is credited with another's statement.
+    for advisory in member.get("vendor_advisories") or []:
+        name = advisory["vendor"] or "Vendor"
+        lines.append(f"{name} security advisory: {advisory['advisory_id']} (published {advisory['date']})")
+        if advisory["title"]:
+            lines.append(f"{name} advisory title: {advisory['title']}")
+        if advisory["product"] and advisory["product"] != advisory["title"]:
+            lines.append(f"{name} products named: {advisory['product'][:300]}")
+        if advisory["severity"]:
+            lines.append(f"{name} severity rating: {advisory['severity']}")
+        if advisory["score"]:
+            lines.append(f"{name} CVSS base score: {advisory['score']}")
+        lines.append(f"{name} reports exploited: {'yes' if advisory['exploited'] else 'no'}")
+        if advisory["description"]:
+            lines.append(f"{name} description: {advisory['description'][:1500]}")
+        if advisory["action"]:
+            lines.append(f"{name} solution: {advisory['action'][:800]}")
     if member.get("msisac"):
         info = member["msisac"]
         lines.append(f"MS-ISAC advisory: {info['title']} ({info['id']}, published {info['date']})")
@@ -148,7 +153,7 @@ def build_source_text(card):
         member = members[0]
         return (
             "Type of notice: a single vulnerability.\n"
-            f"Town profile category it matched: {member['profile_item_name']}\n"
+            f"Kinds of equipment it concerns: {', '.join(card.get('categories') or [member['profile_item_name']])}\n"
             + _member_block(member)
         )
 
@@ -162,7 +167,7 @@ def build_source_text(card):
             f"Type of notice: one {source_name} advisory covering {len(members)} "
             f"{'vulnerability' if len(members) == 1 else 'vulnerabilities'} that passed the keep rule.",
             f"Advisory: {advisory_id}",
-            f"Town profile category it matched: {first['profile_item_name']}",
+            f"Kinds of equipment it concerns: {', '.join(card.get('categories') or [first['profile_item_name']])}",
             f"Of these, known to be exploited: {sum(1 for m in members if m['in_kev'] or m['vendor_exploited'])}",
             "",
             f"Details of {len(shown)} of them (known exploited first, then highest score):",
@@ -183,9 +188,10 @@ def build_source_text(card):
     ]
     shown = members[:MAX_MEMBERS_IN_PROMPT]
     parts = [
-        "Type of notice: Microsoft's monthly security updates, combined into one notice.",
+        "Type of notice: Microsoft's monthly security updates for one product family, combined into one notice.",
+        f"Product family: {card.get('family_name') or ', '.join(card.get('categories') or [])}",
         f"Microsoft release: {release}",
-        f"Fixes in this notice that match the town profile and passed the keep rule: {len(members)}",
+        f"Fixes in this notice that passed the keep rule: {len(members)}",
         f"Of these, rated Critical by Microsoft: {len(critical)}",
         f"Of these, known to be exploited (CISA catalog or Microsoft): {len(exploited)}",
         "Fixes by product:",
@@ -214,13 +220,13 @@ def urgency_label(card):
 
     Act now:          known ransomware use, or Microsoft or the vendor confirms exploitation.
     Check this week:  in the CISA Known Exploited Vulnerabilities catalog.
-    Otherwise:        rated serious, no attacks reported; plan the update.
+    Otherwise:        rated serious; plan the update.
     """
     if card["tier"] == 2:
         return "Act now: attackers are already using this"
     if card["tier"] == 1:
         return "Check this week: this flaw has been used in attacks"
-    return "Plan this update: rated serious, no attacks reported"
+    return "Plan this update: rated serious"
 
 
 def card_links(card):
@@ -301,3 +307,32 @@ def generate(client, source_text):
         outcome["error"] = f"{type(error).__name__}: {error}"[:2000]
     outcome["duration_ms"] = int((time.monotonic() - started) * 1000)
     return outcome
+
+
+MODEL_CHECK_PROMPT = (
+    "In one sentence, tell a Vermont town clerk why installing software "
+    "updates promptly matters."
+)
+
+
+def model_check(client=None):
+    """One short test request, made by the refresh (never by the web page),
+    to show the Foundry connection works. Returns a dictionary with short
+    fields (safe to store as JSON in 2,000 characters); never raises."""
+    started = time.monotonic()
+    try:
+        client = client or make_client()
+        response = client.messages.create(
+            model=MODEL_DEPLOYMENT, max_tokens=120,
+            messages=[{"role": "user", "content": MODEL_CHECK_PROMPT}],
+        )
+        text = "".join(block.text for block in response.content
+                       if getattr(block, "type", "") == "text").strip()
+        return {"ok": True, "question": MODEL_CHECK_PROMPT, "answer": _DASHES.sub(", ", text)[:1000],
+                "deployment": MODEL_DEPLOYMENT, "model_reported": str(response.model),
+                "input_tokens": int(response.usage.input_tokens),
+                "output_tokens": int(response.usage.output_tokens),
+                "duration_ms": int((time.monotonic() - started) * 1000)}
+    except Exception as error:
+        return {"ok": False, "question": MODEL_CHECK_PROMPT, "answer": "",
+                "deployment": MODEL_DEPLOYMENT, "error": f"{type(error).__name__}: {error}"[:400]}

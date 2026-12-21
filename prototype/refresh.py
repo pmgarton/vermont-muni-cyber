@@ -153,8 +153,23 @@ _INSERT_GENERATION = (
 _INSERT_CARD = (
     "INSERT INTO dbo.cards (card_key, kind, source_hash, generation_id, created_run, "
     "urgency, headline, what_happened, affects_us, what_to_do, technical, links, "
-    "cve_list) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "cve_list) OUTPUT INSERTED.id VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
+
+
+_INSERT_RUN_CARD = (
+    "INSERT INTO dbo.run_cards (run_id, card_key, rank_position, kind, tier, urgency, title, "
+    "newest_date, cve_list, links, reasons, categories, member_count, in_ai_budget) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, TRY_CONVERT(date, NULLIF(?, '')), ?, ?, ?, ?, ?, ?)"
+)
+_INSERT_TAG = "INSERT INTO dbo.card_tags (run_id, card_key, category_id, maker_id) VALUES (?, ?, ?, ?)"
+
+
+def _link_card(cursor, run_id, card_key, card_id):
+    """Record which stored card text belongs to this run's notice, so the
+    page shows exactly that version even while a later run is writing."""
+    cursor.execute("UPDATE dbo.run_cards SET card_id = ? WHERE run_id = ? AND card_key = ?",
+                   (card_id, run_id, card_key[:60]))
 
 
 def write_cards(cursor, run_id, started_by, kept_cards, profile_version):
@@ -167,17 +182,28 @@ def write_cards(cursor, run_id, started_by, kept_cards, profile_version):
         source_text = cards.build_source_text(card)
         digest = cards.source_hash(source_text)
         cursor.execute(
-            "SELECT COUNT(*) FROM dbo.cards WHERE card_key = ? AND status = 'current' "
-            "AND source_hash = ?",
+            "SELECT TOP 1 id FROM dbo.cards WHERE card_key = ? AND status = 'current' "
+            "AND source_hash = ? ORDER BY id DESC",
             (card["card_key"], digest),
         )
-        if cursor.fetchone()[0] > 0:
+        existing = cursor.fetchone()
+        if existing:
             reused += 1
+            _link_card(cursor, run_id, card["card_key"], existing[0])
             print(f"  {card['rank']:>2}. {card['card_key']}: unchanged, existing card kept.")
             continue
 
         if client is None:
-            client = cards.make_client()
+            try:
+                client = cards.make_client()
+            except Exception as error:
+                client_error = f"{type(error).__name__}: {error}"[:300]
+                client = False
+                print(f"  Model client could not be created ({client_error}); notices without "
+                      f"reusable text will show their original advisory titles.")
+        if client is False:
+            failed += 1
+            continue
         # A reply that is not valid JSON is retried once; both attempts are recorded.
         for attempt in (1, 2):
             outcome = cards.generate(client, source_text)
@@ -197,8 +223,11 @@ def write_cards(cursor, run_id, started_by, kept_cards, profile_version):
                       f"(record {generation_id}); trying once more.")
 
         if outcome["status"] != "ok":
+            # No AI text for this run: the page shows the original advisory
+            # title, urgency and links from dbo.run_cards instead.
             failed += 1
-            print(f"  {card['rank']:>2}. {card['card_key']}: FAILED ({outcome['error'][:120]})")
+            print(f"  {card['rank']:>2}. {card['card_key']}: FAILED ({outcome['error'][:120]}); "
+                  f"the page will show the original advisory title.")
             continue
 
         fields = outcome["fields"]
@@ -213,6 +242,7 @@ def write_cards(cursor, run_id, started_by, kept_cards, profile_version):
             fields["technical"], "\n".join(cards.card_links(card)),
             ", ".join(member["cve_id"] for member in card["members"]),
         ))
+        _link_card(cursor, run_id, card["card_key"], cursor.fetchone()[0])
         generated += 1
         print(f"  {card['rank']:>2}. {card['card_key']}: written "
               f"({outcome['input_tokens']} tokens in, {outcome['output_tokens']} out, "
@@ -223,9 +253,11 @@ def write_cards(cursor, run_id, started_by, kept_cards, profile_version):
 def screen_and_save(cursor, run_id):
     """Read every stored advisory, apply the town profile and the keep rule,
     and save what was considered. Returns (note, kept_cards, profile_version)."""
-    profile = screening.load_profile()
+    profile = screening.load_catalogue()
+    profile["profile_version"] = profile.get("catalogue_version", "device catalogue")
     records = read_stored(cursor)
-    results, kept_cards, counts = screening.screen(records, profile)
+    results, all_cards, counts = screening.screen(records, profile)
+    kept_cards = [card for card in all_cards if card["in_ai_budget"]]
     rows = [
         (
             run_id, r["cve_id"][:30], (r["title"] or "")[:500],
@@ -234,7 +266,7 @@ def screen_and_save(cursor, run_id):
             1 if r["in_kev"] else 0, 1 if r["ms_exploited"] else 0,
             (r["severity"] or "")[:20], r["cvss_base"] or "", r["newest_date"] or "",
             r["profile_item_id"][:50], r["profile_item_name"][:200],
-            r["matched_on"][:200], 1 if r["passed_rule"] else 0,
+            r["matched_on"][:1000], 1 if r["passed_rule"] else 0,
             "; ".join(r["reasons"])[:300], int(r["rank"]), 1 if r["kept"] else 0,
             r["card_key"][:60], r["note"][:300],
         )
@@ -243,14 +275,41 @@ def screen_and_save(cursor, run_id):
     for start in range(0, len(rows), BATCH_SIZE):
         cursor.executemany(_INSERT_RESULT, rows[start:start + BATCH_SIZE])
 
+    # Notices for this run: metadata for every possible notice, refreshed
+    # every run, and the category-and-maker pairs each one concerns.
+    card_rows, tag_rows = [], []
+    for card in all_cards:
+        first = card["members"][0]
+        if card["kind"] == "microsoft_monthly":
+            title = f"Microsoft {card.get('family_name') or 'monthly'} updates: {len(card['members'])} fixes combined"
+        elif card["kind"] == "advisory" and len(card["members"]) > 1:
+            title = f"{first.get('vendor_title') or first['title']} ({len(card['members'])} CVEs)"
+        else:
+            title = f"{first['vendor']}: {first['title'] or first['product']}"
+        card_rows.append((
+            run_id, card["card_key"][:60], card["rank"], card["kind"][:30], card["tier"],
+            cards.urgency_label(card)[:100], title[:500], card["newest_date"] or "",
+            ", ".join(m["cve_id"] for m in card["members"]),
+            "\n".join(cards.card_links(card)), "; ".join(card["reasons"])[:1000],
+            "; ".join(card["categories"])[:1000], len(card["members"]),
+            1 if card["in_ai_budget"] else 0,
+        ))
+        for category_id, maker_id in card["tags"]:
+            tag_rows.append((run_id, card["card_key"][:60], category_id[:50], maker_id[:60]))
+    for start in range(0, len(card_rows), BATCH_SIZE):
+        cursor.executemany(_INSERT_RUN_CARD, card_rows[start:start + BATCH_SIZE])
+    for start in range(0, len(tag_rows), BATCH_SIZE):
+        cursor.executemany(_INSERT_TAG, tag_rows[start:start + BATCH_SIZE])
+
     note = (
         f"{counts['distinct_cves']} distinct vulnerabilities; "
         f"{counts['in_window']} published since {counts['cutoff']} "
         f"({profile['lookback_days']} days); {counts['matched_profile']} matched "
-        f"the town profile; {counts['passed_rule']} passed the keep rule "
-        f"({counts['set_aside']} set aside as fixed on Microsoft's side); "
-        f"grouped into {counts['cards_possible']} cards; top {counts['cards']} "
-        f"kept (limit {profile['max_cards']})."
+        f"the device catalogue; {counts['passed_cves']} CVEs passed the keep rule "
+        f"({counts['set_aside']} set aside as fixed on Microsoft's side), "
+        f"in {counts['cards_possible']} possible notices; {counts['cards']} selected for AI "
+        f"writing (budget {profile.get('ai_budget', 40)}); any without AI text are shown "
+        f"with their original advisory titles."
     )
     cursor.execute(
         "UPDATE dbo.refresh_runs SET profile_version = ?, screening_note = ?, "
@@ -268,12 +327,20 @@ def screen_and_write(cursor, run_id, started_by, with_cards):
     if not with_cards:
         print("Cards skipped (--no-cards).")
         return
-    print("Writing plain-language cards...")
+    print("Model check...")
+    check = cards.model_check()
+    print(f"  {'ok' if check['ok'] else 'FAILED: ' + check.get('error', '')}")
+    cursor.execute("UPDATE dbo.refresh_runs SET model_check = ? WHERE id = ?",
+                   (json.dumps(check, ensure_ascii=False), run_id))
+    print(f"Writing plain-language notices ({len(kept_cards)} in the AI budget)...")
     generated, reused, failed = write_cards(
         cursor, run_id, started_by, kept_cards, profile_version
     )
+    # Published: the page switches to this run's notices only now, when all
+    # of them have been written (or have failed and kept their old text).
     cursor.execute(
-        "UPDATE dbo.refresh_runs SET cards_generated = ? WHERE id = ?",
+        "UPDATE dbo.refresh_runs SET cards_generated = ?, published_at = SYSUTCDATETIME() "
+        "WHERE id = ?",
         (generated, run_id),
     )
     print(f"  {generated} written, {reused} unchanged, {failed} failed.")
@@ -349,10 +416,17 @@ def nvd_candidates(records, profile):
         if (item["newest_date"] < cutoff or item["cvss_base"] or item["cve_id"] in looked_up
                 or not item["cve_id"].startswith("CVE-")):
             continue
-        if screening.match_profile(item, profile) and screening.rule_reasons(item):
-            wanted.append((item["newest_date"], item["cve_id"]))
-    wanted.sort(reverse=True)
-    return [cve for _, cve in wanted[:NVD_LOOKUPS_PER_RUN]]
+        if item["customer_action"] == "No" and not item["in_kev"]:
+            continue  # set aside by the screening, so a score would not be used
+        if screening.match_catalogue(item, profile) and screening.rule_reasons(item):
+            # CISA catalog and vendor items first; MS-ISAC-only items last.
+            priority = 0 if item["in_kev"] else (1 if item["vendor_sources"] else 2)
+            wanted.append((priority, item["newest_date"], item["cve_id"]))
+    # Priority group first, then newest, then CVE number for a fixed order.
+    wanted.sort(key=lambda w: w[2])
+    wanted.sort(key=lambda w: w[1], reverse=True)
+    wanted.sort(key=lambda w: w[0])
+    return [cve for _, _, cve in wanted[:NVD_LOOKUPS_PER_RUN]]
 
 
 def run(started_by, screen_only=False, with_cards=True):
@@ -391,7 +465,7 @@ def run(started_by, screen_only=False, with_cards=True):
         msrc, releases = feeds.load_msrc()
         print(f"  {len(msrc)} Microsoft-issued entries from {', '.join(releases) or 'no release'}.")
 
-        profile = screening.load_profile()
+        profile = screening.load_catalogue()
         cutoff = (date.today() - timedelta(days=int(profile["lookback_days"]))).isoformat()
         health = {
             "cisa_kev": {"name": "CISA Known Exploited Vulnerabilities", "count": len(kev), "ok": True, "note": ""},
@@ -479,7 +553,7 @@ if __name__ == "__main__":
                         help="Who started this run; stored with the run record.")
     parser.add_argument("--screen-only", action="store_true",
                         help="Skip the download; re-screen what is already stored "
-                             "(for example after editing town_profile.json).")
+                             "(for example after editing device_catalogue.json).")
     parser.add_argument("--no-cards", action="store_true",
                         help="Do not call the model; stop after screening.")
     arguments = parser.parse_args()

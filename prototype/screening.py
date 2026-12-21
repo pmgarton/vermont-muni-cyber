@@ -14,40 +14,72 @@ are also kept when the vendor rates them Critical or High or says they are
 exploited; MS-ISAC items when MS-ISAC rates the risk to small government
 entities High. NIST NVD scores are used only for ranking.
 
-Practical additions (2026-12-04):
+Practical additions (2026-12-04, revised 2026-12-21):
     - only items published in the last `lookback_days` days are considered;
     - items Microsoft marks "Customer Action Required: No" (fixed on
       Microsoft's side, nothing for a town to do) are set aside, unless
       they are in the CISA KEV catalog;
-    - Microsoft's own monthly fixes for the products listed in
-      `microsoft_monthly_items` are combined into one card per monthly
-      release, so a town gets one "install this month's updates" card
-      instead of dozens of similar ones;
-    - cards are ranked (known ransomware use or Microsoft-confirmed
-      exploitation first, then other CISA KEV items, then the rest; within
-      each group newest first, then highest severity score) and the top
-      `max_cards` are kept.
+    - each item is matched to every category-and-maker pair in the device
+      catalogue that it names (device_catalogue.json);
+    - Microsoft's own fixes are combined into one card per update family
+      (Windows, Office, Exchange, Edge) and monthly release; only the newest
+      release of each family is kept;
+    - every card is ranked (known ransomware use or confirmed exploitation
+      first, then other CISA KEV items, then the rest; within each group
+      newest first, then highest severity score); `ai_budget` cards get an
+      AI-written notice, chosen by allocate_ai_budget.
 """
 import json
 import os
 import re
 from datetime import date, timedelta
 
-PROFILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "town_profile.json")
+CATALOGUE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "device_catalogue.json")
 
 VENDOR_SOURCES = ("cisco", "fortinet", "paloalto")
 VENDOR_NAMES = {"cisco": "Cisco", "fortinet": "Fortinet", "paloalto": "Palo Alto Networks"}
 _SEVERITY_RANK = {"Critical": 4, "High": 3, "Medium": 2, "Low": 1}
+# Whose wording wins when several sources describe the same CVE.
+_SOURCE_PREFERENCE = {"msrc": 0, "cisco": 1, "fortinet": 2, "paloalto": 3, "cisa_kev": 4,
+                      "msisac": 5, "nvd": 6}
 
 
-def load_profile(path=PROFILE_PATH):
+def load_catalogue(path=CATALOGUE_PATH):
+    """The device catalogue: categories, makers and their matching rules,
+    presets and the run settings (lookback window, AI budget, display limit)."""
     with open(path, encoding="utf-8") as handle:
         return json.load(handle)
 
 
+# Older callers use this name.
+load_profile = load_catalogue
+
+
+# Ordinary equipment nouns that may appear in the plural ("Routers").
+# Product names such as Word or Edge must match exactly.
+_PLURAL_NOUNS = {"router", "switch", "firewall", "access point", "printer", "gateway",
+                 "appliance", "device", "nas", "mfp", "cpe"}
+
+
 def _has_term(term, text):
-    """True when term appears in text as whole words, ignoring case."""
-    return re.search(r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z0-9])",
+    """True when term appears in text as whole words, ignoring case. Common
+    equipment nouns also match their plural (-s or -es)."""
+    plural = r"(?:e?s)?" if term.lower() in _PLURAL_NOUNS else ""
+    return re.search(r"(?<![A-Za-z0-9])" + re.escape(term) + plural + r"(?![A-Za-z0-9])",
+                     text, re.IGNORECASE) is not None
+
+
+def _has_prefix(prefix, text):
+    """True when a word in text starts with prefix and continues as a model
+    name, for example 'MX' in 'MX64' or 'FortiSwitch' in 'FortiSwitchOS'.
+    Short letter prefixes (four letters or fewer, such as MX, RV, GS, NAS)
+    must be followed directly by a digit, so 'MX record', 'MRA' or 'GSM' do
+    not match. A prefix ending in '-' (such as RT-) is followed by anything."""
+    if prefix[-1].isalpha() and len(prefix) <= 4:
+        rest = r"\d[A-Za-z0-9-]*"
+    else:
+        rest = r"[A-Za-z0-9-]*"
+    return re.search(r"(?<![A-Za-z0-9])" + re.escape(prefix) + rest,
                      text, re.IGNORECASE) is not None
 
 
@@ -60,6 +92,9 @@ def merge_by_cve(records):
     """
     items = {}
     records_by_cve = {}
+    # A fixed order, so the same data always gives the same result whatever
+    # order the database returns rows in.
+    records = sorted(records, key=lambda r: (r["cve_id"], _SOURCE_PREFERENCE.get(r["source"], 9), r["source"]))
     for record in records:
         records_by_cve.setdefault(record["cve_id"], []).append(record)
     for record in records:
@@ -75,11 +110,23 @@ def merge_by_cve(records):
             "vendor_exploited": False, "vendor_date": "", "vendor_description": "",
             "vendor_title": "", "vendor_name": "", "advisory_id": "",
             "vendor_action": "", "msisac": None, "nvd_score": "", "nvd_severity": "",
-            "nvd_date": "",
+            "nvd_date": "", "variants": [], "vendor_advisories": [], "vendor_exploited_by": [],
         })
         source = record["source"]
         item["sources"].append(source)
         exploited = str(record.get("exploited") or "") in ("1", "True", "true")
+        # Each source's own evidence, kept together so matching and the text
+        # given to the model never attribute one source's words to another.
+        variant = {
+            "source": source, "vendor": record.get("vendor") or "",
+            "product": record.get("product") or "", "title": record.get("title") or "",
+            "description": record.get("description") or "",
+            "severity": record.get("severity") or "", "score": str(record.get("cvss_base") or ""),
+            "exploited": exploited, "date": str(record.get("date_published") or "")[:10],
+            "advisory_id": record.get("source_release") or "",
+            "action": record.get("required_action") or "",
+        }
+        item["variants"].append(variant)
         link = record.get("source_url") or ""
         if link and link not in item["links"]:
             item["links"].append(link)
@@ -108,7 +155,8 @@ def merge_by_cve(records):
             item["product"] = record.get("product") or item["product"]
         elif source in VENDOR_SOURCES:
             severity = record.get("severity") or ""
-            if _SEVERITY_RANK.get(severity, 0) >= _SEVERITY_RANK.get(item["vendor_severity"], 0):
+            if (not item["vendor_sources"]
+                    or _SEVERITY_RANK.get(severity, 0) > _SEVERITY_RANK.get(item["vendor_severity"], 0)):
                 item["vendor_severity"] = severity
                 item["vendor_score"] = str(record.get("cvss_base") or "")
                 item["vendor_name"] = record.get("vendor") or ""
@@ -117,7 +165,10 @@ def merge_by_cve(records):
                 item["vendor_action"] = record.get("required_action") or ""
                 item["advisory_id"] = record.get("source_release") or ""
             item["vendor_sources"].append(source)
+            item["vendor_advisories"].append(variant)
             item["vendor_exploited"] = item["vendor_exploited"] or exploited
+            if exploited and variant["vendor"] not in item["vendor_exploited_by"]:
+                item["vendor_exploited_by"].append(variant["vendor"] or VENDOR_NAMES.get(source, source))
             item["vendor_date"] = max(item["vendor_date"], str(record.get("date_published") or "")[:10])
         elif source == "msisac":
             notes = record.get("reference_notes") or ""
@@ -138,11 +189,13 @@ def merge_by_cve(records):
     for item in items.values():
         # Wording: Microsoft first, then the vendor advisory, then CISA, then MS-ISAC.
         if "msrc" not in item["sources"] and item["vendor_sources"]:
-            first = next(r for r in records_by_cve.get(item["cve_id"], [])
-                         if r["source"] in VENDOR_SOURCES)
-            item["title"] = first.get("title") or item["title"]
-            item["vendor"] = first.get("vendor") or item["vendor"]
-            item["product"] = first.get("product") or item["product"]
+            # The same vendor advisory that supplies the vendor rating (highest
+            # rating, ties broken by the fixed source order) supplies the wording.
+            primary = next((v for v in item["vendor_advisories"] if v["advisory_id"] == item["advisory_id"]
+                            and (v["vendor"] or "") == item["vendor_name"]), item["vendor_advisories"][0])
+            item["title"] = primary["title"] or item["title"]
+            item["vendor"] = primary["vendor"] or item["vendor"]
+            item["product"] = primary["product"] or item["product"]
         if item["msisac"]:
             item["title"] = item["title"] or item["msisac"]["title"]
             item["vendor"] = item["vendor"] or item["msisac"]["vendor"]
@@ -156,29 +209,90 @@ def merge_by_cve(records):
     return list(items.values())
 
 
-def match_profile(item, profile):
-    """Return (profile_item_id, profile_item_name, matched_on) for the first
-    profile entry this item matches, or None."""
-    vendor = item.get("vendor") or ""
-    text = f"{item.get('product') or ''} | {item.get('title') or ''}"
-    # Exclusions also look at the descriptions, where details such as
-    # "plugin for a web-hosting control panel" appear.
-    wider = " | ".join([text, item.get("kev_description") or "", item.get("ms_description") or "",
-                        item.get("vendor_description") or ""])
-    for entry in profile["items"]:
-        if any(_has_term(term, wider) for term in entry.get("exclude", [])):
+def _match_texts(item):
+    """One (vendors, names, wider) triple per source that describes the item.
+    Each source is matched on its own vendor, product, title and description,
+    so a vendor named by one source is never combined with product words from
+    another. Items built without per-source records fall back to one triple."""
+    triples = []
+    for variant in item.get("variants") or []:
+        if variant["source"] == "nvd":
+            continue  # scores only; NVD records carry no vendor or product here
+        names = f"{variant['product']} | {variant['title']}"
+        triples.append((variant["vendor"], names, f"{names} | {variant['description']}"))
+    if not triples:
+        msisac = item.get("msisac") or {}
+        names = " | ".join(filter(None, [item.get("product"), item.get("title")]))
+        descriptions = " | ".join(filter(None, [item.get("kev_description"), item.get("ms_description"),
+                                                item.get("vendor_description"), msisac.get("summary")]))
+        triples.append((item.get("vendor") or "", names, f"{names} | {descriptions}"))
+    return triples
+
+
+def _rule_evidence(rule, vendors, names, wider):
+    """The evidence for one matching rule, or '' when it does not match."""
+    rule_vendor = rule.get("vendor")
+    if rule_vendor and not _has_term(rule_vendor, vendors):
+        return ""
+    if any(_has_term(term, wider) for term in rule.get("exclude", [])):
+        return ""
+    if any(_has_prefix(prefix, wider) for prefix in rule.get("exclude_prefixes", [])):
+        return ""
+    terms = rule.get("terms")
+    prefixes = rule.get("prefixes")
+    if not terms and not prefixes:
+        return f"vendor {rule_vendor}"
+    where = wider if rule.get("also_description") else names
+    label = f"{rule_vendor} " if rule_vendor else ""
+    for term in terms or []:
+        if _has_term(term, where):
+            return f"{label}'{term}'"
+    for prefix in prefixes or []:
+        if _has_prefix(prefix, where):
+            return f"{label}'{prefix}...'"
+    return ""
+
+
+def match_catalogue(item, catalogue):
+    """Every category-and-maker pair this item matches, in catalogue order.
+
+    Returns a list of dictionaries: category_id, category_name, maker_id,
+    maker_name, coverage, evidence. An item can match several pairs (for
+    example a Cisco advisory naming both firewall and Wi-Fi products); the
+    pairs are kept together so a selection matches only what was named.
+    """
+    triples = _match_texts(item)
+    matches = []
+    for category in catalogue["categories"]:
+        usable = [tr for tr in triples
+                  if not any(_has_term(term, tr[2]) for term in category.get("exclude", []))]
+        if not usable:
             continue
-        for rule in entry["rules"]:
-            rule_vendor = rule.get("vendor")
-            if rule_vendor and not _has_term(rule_vendor, vendor):
-                continue
-            terms = rule.get("terms")
-            if not terms:
-                return entry["id"], entry["name"], f"vendor {rule_vendor}"
-            for term in terms:
-                if _has_term(term, text):
-                    return entry["id"], entry["name"], f"term '{term}'"
-    return None
+        for maker in category["makers"]:
+            for rule in maker["rules"]:
+                evidence = ""
+                for vendors, names, wider in usable:
+                    evidence = _rule_evidence(rule, vendors, names, wider)
+                    if evidence:
+                        break
+                if evidence:
+                    matches.append({
+                        "category_id": category["id"], "category_name": category["name"],
+                        "maker_id": maker["id"], "maker_name": maker["name"],
+                        "coverage": maker.get("coverage", "indirect"), "evidence": evidence,
+                    })
+                    break
+    return matches
+
+
+def match_profile(item, catalogue):
+    """First match as (category_id, category_name, evidence), or None.
+    Kept for callers that need one label."""
+    matches = match_catalogue(item, catalogue)
+    if not matches:
+        return None
+    first = matches[0]
+    return first["category_id"], first["category_name"], first["evidence"]
 
 
 def rule_reasons(item):
@@ -191,9 +305,9 @@ def rule_reasons(item):
     if item["severity"] == "Critical":
         reasons.append("Microsoft rates Critical")
     if item.get("vendor_exploited"):
-        reasons.append("vendor reports exploited")
+        reasons.append(f"{' and '.join(item.get('vendor_exploited_by') or ['vendor'])} reports exploited")
     if item.get("vendor_severity") in ("Critical", "High"):
-        reasons.append(f"vendor rates {item['vendor_severity']}")
+        reasons.append(f"{item.get('vendor_name') or 'vendor'} rates {item['vendor_severity']}")
     # MS-ISAC's rating covers a whole advisory. For Microsoft's own fixes it
     # would pull every fix in the monthly roll-up into the monthly notice, so
     # Microsoft items keep Microsoft's own rule (Critical or exploited).
@@ -227,46 +341,97 @@ def _card_sort(cards):
     cards.sort(key=lambda c: c["tier"], reverse=True)
 
 
+MICROSOFT_FAMILIES = {
+    "windows": "Windows",
+    "office": "Office and Microsoft 365",
+    "exchange": "Exchange Server",
+    "browsers": "Microsoft Edge",
+}
+_MS_SEPARATE = ["Hyper-V", "Defender", "Entra", "Azure", "Android", "iOS", "macOS", "Mac", "SDK",
+                "Agents", "Linux"]
+_OFFICE_TERMS = ["Office", "Excel", "Word", "Outlook", "PowerPoint", "OneNote", "Microsoft Access",
+                 "Teams", "Microsoft 365", "OneDrive"]
+
+
+def microsoft_family(item):
+    """The Microsoft update family a Microsoft-issued fix belongs to, decided
+    from Microsoft's own product family and title, not from catalogue order.
+    Returns '' when the fix is not part of one of the four families whose
+    monthly updates are cumulative; such fixes stay as separate notices."""
+    if "msrc" not in item["sources"] or not item.get("ms_release"):
+        return ""
+    product = item.get("product") or ""
+    title = item.get("title") or ""
+    both = f"{product} | {title}"
+    # Products updated on their own schedule, or not clearly part of the
+    # cumulative desktop updates, stay as separate notices.
+    if any(_has_term(term, both) for term in _MS_SEPARATE):
+        return ""
+    if _has_term("Exchange Server", title):
+        return "exchange"
+    if product == "Browser" or _has_term("Edge", title):
+        return "browsers"
+    if product == "Microsoft Office" or any(_has_term(term, title) for term in _OFFICE_TERMS):
+        return "office"
+    if product in ("Windows", "ESU") or product.startswith("Windows") or _has_term("Windows", title):
+        return "windows"
+    return ""
+
+
 def _newest_monthly_only(cards):
-    """Keep only the newest Microsoft monthly card. Windows and Office updates
-    are cumulative, so installing the newest release also installs the
-    earlier months' fixes; showing two months would ask towns to do the same
-    work twice. Items in older releases stay in the screening results with a
-    note saying why they were not shown."""
-    monthly = [c for c in cards if c["kind"] == "microsoft_monthly"]
-    if len(monthly) < 2:
-        return cards
-    newest = max(monthly, key=lambda c: max(m["ms_date"] for m in c["members"]))
-    for card in monthly:
-        if card is not newest:
+    """Keep only the newest Microsoft monthly card for each product family.
+    Within one family (Windows, Office, Exchange, Edge and so on) Microsoft's
+    updates are cumulative, so the newest release also installs the earlier
+    months' fixes. A newer Windows release does not supersede an older
+    Exchange fix, so families are handled separately. Items in superseded
+    releases stay in the screening results with a note saying why."""
+    newest = {}
+    for card in cards:
+        if card["kind"] != "microsoft_monthly":
+            continue
+        date_of = max(m["ms_date"] for m in card["members"])
+        family = card["family"]
+        if family not in newest or date_of > newest[family][0]:
+            newest[family] = (date_of, card)
+    keep = {id(entry[1]) for entry in newest.values()}
+    # An older release that holds a fix known to be exploited stays visible:
+    # the code has no proof that the newer release replaces that fix.
+    for card in cards:
+        if card["kind"] == "microsoft_monthly" and any(
+                m["in_kev"] or m["ms_exploited"] for m in card["members"]):
+            keep.add(id(card))
+    for card in cards:
+        if card["kind"] == "microsoft_monthly" and id(card) not in keep:
             for member in card["members"]:
                 member["note"] = SUPERSEDED_NOTE
-    return [c for c in cards if c["kind"] != "microsoft_monthly" or c is newest]
+    return [c for c in cards if c["kind"] != "microsoft_monthly" or id(c) in keep]
 
 
 def build_cards(passed, profile):
     """Group the items that passed the keep rule into cards.
 
-    Microsoft's monthly fixes for everyday products become one card per
-    release (card_key 'microsoft-<release>'), and only the newest release's
-    card is kept; every other item is its own card (card_key = the CVE id).
+    Microsoft's own fixes become one card per product family and monthly
+    release (card_key 'microsoft-<category>-<release>', for example
+    microsoft-windows-2026-Dec), and only the newest release of each family
+    is kept. A vendor or MS-ISAC advisory covering several CVEs is one card.
+    Every other item is its own card (card_key = the CVE id). Each card
+    carries the category-and-maker pairs of its members.
     """
-    monthly_ids = set(profile.get("microsoft_monthly_items", []))
     groups = {}
     for item in passed:
-        monthly = (
-            "msrc" in item["sources"] and item["ms_release"]
-            and item["profile_item_id"] in monthly_ids
-        )
+        family = microsoft_family(item)
+        monthly = bool(family)
         advisory = item["advisory_id"] or (item["msisac"]["id"] if item["msisac"] else "")
         if monthly:
-            key, kind = f"microsoft-{item['ms_release']}", "microsoft_monthly"
+            key, kind = f"microsoft-{family}-{item['ms_release']}", "microsoft_monthly"
         elif advisory and not item["in_kev"] and "msrc" not in item["sources"]:
             # One vendor or MS-ISAC advisory often covers several CVEs; one card.
             key, kind = advisory, "advisory"
         else:
             key, kind = item["cve_id"], "single"
-        card = groups.setdefault(key, {"card_key": key, "kind": kind, "members": []})
+        card = groups.setdefault(key, {"card_key": key, "kind": kind, "members": [],
+                                       "family": family,
+                                       "family_name": MICROSOFT_FAMILIES.get(family, "")})
         card["members"].append(item)
     cards = list(groups.values())
     cards = _newest_monthly_only(cards)
@@ -286,8 +451,60 @@ def build_cards(passed, profile):
         card["newest_date"] = max(m["newest_date"] for m in members)
         card["top_score"] = max(_score(m["cvss_base"]) for m in members)
         card["rank"] = 0
+        pairs, categories = [], []
+        for member in members:
+            for match in member["matches"]:
+                pair = (match["category_id"], match["maker_id"])
+                if pair not in pairs:
+                    pairs.append(pair)
+                if match["category_name"] not in categories:
+                    categories.append(match["category_name"])
+        card["tags"] = pairs
+        card["categories"] = categories
+        card["reasons"] = []
+        for member in members:
+            for reason in member["reasons"]:
+                if reason not in card["reasons"]:
+                    card["reasons"].append(reason)
     _card_sort(cards)
     return cards
+
+
+def allocate_ai_budget(cards, budget, display_limit):
+    """Choose which cards get an AI-written notice, within the budget.
+
+    Order of choice: the overall top cards (so the default view is always
+    written), every card known to be exploited (CISA catalog, Microsoft or
+    the vendor), the most urgent
+    card in each category, the most urgent card for each category-and-maker
+    pair, then the rest by rank. Cards outside the budget are still listed
+    on the page with their original advisory title and link."""
+    chosen = []
+
+    def add(card):
+        if len(chosen) < budget and card["card_key"] not in chosen:
+            chosen.append(card["card_key"])
+
+    for card in cards[:display_limit]:
+        add(card)
+    for card in cards:
+        if card["exploited"]:
+            add(card)
+    seen_categories, seen_pairs = set(), set()
+    for card in cards:
+        for category in {pair[0] for pair in card["tags"]} - seen_categories:
+            seen_categories.add(category)
+            add(card)
+    for card in cards:
+        for pair in set(card["tags"]) - seen_pairs:
+            seen_pairs.add(pair)
+            add(card)
+    for card in cards:
+        add(card)
+    chosen = set(chosen)
+    for card in cards:
+        card["in_ai_budget"] = card["card_key"] in chosen
+    return sum(1 for card in cards if card["in_ai_budget"])
 
 
 def screen(records, profile, today=None):
@@ -298,7 +515,8 @@ def screen(records, profile, today=None):
       results: one dictionary per item that matched the profile inside the
                window, with passed_rule, reasons, card_key, rank (the rank of
                its card, 0 when not kept) and kept.
-      cards:   the kept cards in rank order, each with its member items.
+      cards:   every card in rank order, each with its member items, tags
+               (category-and-maker pairs) and in_ai_budget.
       counts:  a summary for the run record.
     """
     today = today or date.today()
@@ -309,9 +527,12 @@ def screen(records, profile, today=None):
     results = []
     set_aside = 0
     for item in in_window:
-        match = match_profile(item, profile)
-        if match is None:
+        matches = match_catalogue(item, profile)
+        if not matches:
             continue
+        first = matches[0]
+        match = (first["category_id"], first["category_name"],
+                 "; ".join(f"{m['category_id']}/{m['maker_id']} ({m['evidence']})" for m in matches))
         reasons = rule_reasons(item)
         service_side = item["customer_action"] == "No" and not item["in_kev"]
         if service_side and reasons:
@@ -319,7 +540,7 @@ def screen(records, profile, today=None):
         result = dict(item)
         result.update(
             profile_item_id=match[0], profile_item_name=match[1],
-            matched_on=match[2], reasons=reasons,
+            matched_on=match[2], matches=matches, reasons=reasons,
             passed_rule=bool(reasons) and not service_side,
             note=SERVICE_SIDE_NOTE if (service_side and reasons) else "",
             card_key="", rank=0, kept=False,
@@ -328,13 +549,15 @@ def screen(records, profile, today=None):
 
     passed = [r for r in results if r["passed_rule"]]
     all_cards = build_cards(passed, profile)
-    cards = all_cards[: int(profile["max_cards"])]
-    for position, card in enumerate(cards, start=1):
+    written = allocate_ai_budget(all_cards, int(profile.get("ai_budget", 40)),
+                                 int(profile.get("display_limit", 10)))
+    for position, card in enumerate(all_cards, start=1):
         card["rank"] = position
         for member in card["members"]:
             member["rank"] = position
-            member["kept"] = True
+            member["kept"] = card["in_ai_budget"]
             member["card_key"] = card["card_key"]
+    cards = all_cards
 
     results.sort(key=lambda r: (not r["kept"], r["rank"], not r["passed_rule"], r["cve_id"]))
     counts = {
@@ -344,7 +567,8 @@ def screen(records, profile, today=None):
         "passed_rule": len(passed),
         "set_aside": set_aside,
         "cards_possible": len(all_cards),
-        "cards": len(cards),
+        "cards": written,
+        "passed_cves": len(passed),
         "kept": sum(1 for r in results if r["kept"]),
         "cutoff": cutoff,
     }

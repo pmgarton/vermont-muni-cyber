@@ -30,10 +30,6 @@ ENVIRONMENT = os.getenv("APP_ENVIRONMENT", "local")
 FOUNDRY_BASE_URL = os.getenv("FOUNDRY_BASE_URL", "")
 MODEL_DEPLOYMENT = os.getenv("MODEL_DEPLOYMENT", "")
 FOUNDRY_TOKEN_SCOPE = "https://ai.azure.com/.default"
-MODEL_TEST_PROMPT = (
-    "In one sentence, tell a Vermont town clerk why installing software "
-    "updates promptly matters."
-)
 
 FEED_NAMES = [
     ("cisa_kev", "CISA Known Exploited Vulnerabilities"),
@@ -45,7 +41,6 @@ FEED_NAMES = [
     ("nvd", "NIST NVD scores (lookups)"),
 ]
 
-_model_result = None  # cached after the first success, so reloads cost nothing
 
 _start_logged = False
 
@@ -179,17 +174,34 @@ def read_feeds():
         )
 
 
-def read_screening():
-    """Return (ok, message, rows) for the latest screening, one row per card.
-    Never raises."""
+def read_screening(state):
+    """Return (ok, message, rows) for the run chosen by published_state(), one
+    row per notice. Never raises."""
     if not CONNECTION_STRING:
         return False, "No database connection is configured.", []
+    if state[0] == "none":
+        return False, "The first refresh with the new layout has not finished yet.", []
+    if state[0] == "error":
+        return False, "The screening results could not be read.", []
     try:
         from mssql_python import connect
 
         conn = connect(CONNECTION_STRING)
         try:
             cursor = conn.cursor()
+            if state[0] == "run":
+                # Only the published run; never fall back to a newer, unpublished one.
+                published = state[1]
+                cursor.execute("SELECT profile_version, screening_note FROM dbo.refresh_runs WHERE id = ?",
+                               (published,))
+                version, note = cursor.fetchone()
+                cursor.execute(
+                    "SELECT rank_position, title, categories, reasons, newest_date FROM dbo.run_cards "
+                    "WHERE run_id = ? AND rank_position <= ? ORDER BY rank_position",
+                    (published, DISPLAY_LIMIT),
+                )
+                rows = [(row[0], row[1], row[2], row[3], str(row[4] or "")) for row in cursor.fetchall()]
+                return True, f"Run {published}, {version}. {note}", rows
             cursor.execute(
                 "SELECT TOP 1 id, profile_version, screening_note FROM dbo.refresh_runs "
                 "WHERE status = 'ok' AND kept_count IS NOT NULL ORDER BY id DESC"
@@ -239,49 +251,116 @@ def read_screening():
         )
 
 
-def read_cards():
-    """Return (ok, message, cards) for the latest run. Never raises."""
+def _catalogue_setting(name, default):
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "device_catalogue.json")
+        with open(path, encoding="utf-8") as handle:
+            return int(json.load(handle).get(name, default))
+    except Exception:
+        return default
+
+
+DISPLAY_LIMIT = _catalogue_setting("display_limit", 10)
+
+
+def published_state():
+    """Which run the page should show, decided once per page request.
+
+    Returns ("run", id) for the latest run whose notices were all written;
+    ("none", None) when the new tables exist but no run has finished yet
+    (the page waits rather than showing a half-finished run); ("legacy",
+    None) only when sql/006 has not been run, so the older layout is used;
+    ("error", None) when the database cannot be read."""
     if not CONNECTION_STRING:
-        return False, "No database connection is configured.", []
+        return ("error", None)
     try:
         from mssql_python import connect
 
         conn = connect(CONNECTION_STRING)
         try:
             cursor = conn.cursor()
-            cursor.execute(
-                "SELECT TOP 1 id FROM dbo.refresh_runs "
-                "WHERE status = 'ok' AND cards_count IS NOT NULL ORDER BY id DESC"
-            )
-            last = cursor.fetchone()
-            if last is None:
-                return False, "No cards have been written yet.", []
-            cursor.execute(
-                "SELECT k.rank_position, c.urgency, c.headline, c.what_happened, "
-                "c.affects_us, c.what_to_do, c.technical, c.links, c.cve_list, "
-                "c.generation_id, c.created_at, g.model_reported, c.kind "
-                "FROM (SELECT DISTINCT card_key, rank_position FROM dbo.screening_results "
-                "      WHERE run_id = ? AND kept = 1) AS k "
-                "JOIN dbo.cards AS c ON c.card_key = k.card_key AND c.status = 'current' "
-                "JOIN dbo.generation_records AS g ON g.id = c.generation_id "
-                "ORDER BY k.rank_position",
-                (last[0],),
-            )
-            found = [tuple(row) for row in cursor.fetchall()]
+            cursor.execute("SELECT COL_LENGTH('dbo.refresh_runs', 'published_at')")
+            if cursor.fetchone()[0] is None:
+                return ("legacy", None)
+            cursor.execute("SELECT TOP 1 id FROM dbo.refresh_runs "
+                           "WHERE published_at IS NOT NULL AND status = 'ok' ORDER BY id DESC")
+            row = cursor.fetchone()
+            return ("run", row[0]) if row else ("none", None)
+        finally:
+            conn.close()
+    except Exception:
+        app.logger.exception("Published run could not be determined")
+        return ("error", None)
+
+
+def read_cards(state):
+    """Return (ok, message, cards) for the run chosen by published_state(),
+    most urgent first. A notice without AI text (outside the budget, or its
+    writing failed) is shown with its original advisory title. Never raises."""
+    kind, run_id = state
+    if kind == "error":
+        return False, "The notices could not be read.", []
+    if kind == "none":
+        return False, ("The first refresh with the new layout has not finished yet. "
+                       "Notices will appear when it has."), []
+    try:
+        from mssql_python import connect
+
+        conn = connect(CONNECTION_STRING)
+        try:
+            cursor = conn.cursor()
+            if kind == "run":
+                cursor.execute(
+                    "SELECT r.rank_position, r.urgency, c.headline, c.what_happened, "
+                    "c.affects_us, c.what_to_do, c.technical, r.links, r.cve_list, "
+                    "c.generation_id, c.created_at, g.model_reported, r.kind, r.title "
+                    "FROM dbo.run_cards AS r "
+                    "LEFT JOIN dbo.cards AS c ON c.id = r.card_id "
+                    "LEFT JOIN dbo.generation_records AS g ON g.id = c.generation_id "
+                    "WHERE r.run_id = ? AND r.rank_position <= ? ORDER BY r.rank_position",
+                    (run_id, DISPLAY_LIMIT),
+                )
+                found = [tuple(row) for row in cursor.fetchall()]
+                cursor.execute("SELECT COUNT(*), SUM(CASE WHEN card_id IS NULL THEN 0 ELSE 1 END) "
+                               "FROM dbo.run_cards WHERE run_id = ?", (run_id,))
+                possible, written = cursor.fetchone()
+                message = (f"Showing the {len(found)} most urgent of {possible} possible notices "
+                           f"(run {run_id}); {written or 0} have AI-written text.")
+            else:
+                cursor.execute(
+                    "SELECT TOP 1 id FROM dbo.refresh_runs "
+                    "WHERE status = 'ok' AND cards_count IS NOT NULL ORDER BY id DESC"
+                )
+                last = cursor.fetchone()
+                if last is None:
+                    return False, "No cards have been written yet.", []
+                cursor.execute(
+                    "SELECT k.rank_position, c.urgency, c.headline, c.what_happened, "
+                    "c.affects_us, c.what_to_do, c.technical, c.links, c.cve_list, "
+                    "c.generation_id, c.created_at, g.model_reported, c.kind, NULL "
+                    "FROM (SELECT DISTINCT card_key, rank_position FROM dbo.screening_results "
+                    "      WHERE run_id = ? AND kept = 1) AS k "
+                    "JOIN dbo.cards AS c ON c.card_key = k.card_key AND c.status = 'current' "
+                    "JOIN dbo.generation_records AS g ON g.id = c.generation_id "
+                    "ORDER BY k.rank_position",
+                    (last[0],),
+                )
+                found = [tuple(row) for row in cursor.fetchall()][:DISPLAY_LIMIT]
+                message = f"{len(found)} notices, most urgent first."
         finally:
             conn.close()
         if not found:
-            return False, "The latest run kept items, but no cards have been written for them yet.", []
-        return True, f"{len(found)} notices, most urgent first.", found
+            return False, "No notices are ready for this run.", []
+        return True, message, found
     except Exception:
         app.logger.exception("Cards could not be read")
-        return False, "The cards could not be read. The table may not have been created yet.", []
+        return False, "The notices could not be read.", []
 
 
-def read_ms_handled():
+def read_ms_handled(state=("legacy", None)):
     """Return (ok, rows) of Microsoft items marked 'Customer Action Required:
     No' in the releases read. Each row ends with True when the item matched
-    the town profile and would otherwise have been shown. Never raises."""
+    the device catalogue and would otherwise have been shown. Never raises."""
     if not CONNECTION_STRING:
         return False, []
     try:
@@ -294,11 +373,12 @@ def read_ms_handled():
                 "SELECT a.date_published, a.cve_id, a.product, a.title, a.severity, "
                 "a.source_url, CASE WHEN EXISTS (SELECT 1 FROM dbo.screening_results AS r "
                 "WHERE r.cve_id = a.cve_id AND r.note LIKE 'set aside%' AND r.run_id = "
-                "(SELECT MAX(id) FROM dbo.refresh_runs WHERE status = 'ok' AND kept_count IS NOT NULL)) "
+                "COALESCE(?, (SELECT MAX(id) FROM dbo.refresh_runs WHERE status = 'ok' AND kept_count IS NOT NULL))) "
                 "THEN 1 ELSE 0 END "
                 "FROM dbo.advisories AS a WHERE a.source = 'msrc' AND a.customer_action = 'No' "
                 "ORDER BY 7 DESC, CASE a.severity WHEN 'Critical' THEN 0 WHEN 'Important' THEN 1 ELSE 2 END, "
-                "a.date_published DESC, a.cve_id"
+                "a.date_published DESC, a.cve_id",
+                (state[1] if state[0] == "run" else None,),
             )
             rows = [tuple(row) for row in cursor.fetchall()]
         finally:
@@ -331,7 +411,7 @@ def _handled_html(ok, rows):
     <summary>No action needed: {len(rows)} {noun} Microsoft has fixed on its side (show)</summary>
     <p class="small">Microsoft applies these fixes to its own online services, so there is nothing for a
     town to install. They are listed for completeness, in Microsoft's own words; no AI text is used here.
-    {flagged} of them matched the town profile and would otherwise have appeared as a notice
+    {flagged} of them matched the device catalogue and would otherwise have appeared as a notice
     (marked "Yes" in the last column).</p>
     <table><thead><tr><th>Published</th><th>CVE</th><th>Product</th><th>Microsoft's title</th>
     <th>Microsoft rating</th><th>Would otherwise have been shown</th></tr></thead><tbody>{body}</tbody></table>
@@ -340,7 +420,7 @@ def _handled_html(ok, rows):
 
 def _card_html(card):
     (rank, urgency, headline, what_happened, affects_us, what_to_do, technical,
-     links, cve_list, generation_id, created_at, model_reported, kind) = card
+     links, cve_list, generation_id, created_at, model_reported, kind, title) = card
     urgent = "urgent" if str(urgency).startswith("Act now") else "routine"
     link_items = "".join(
         f'<li><a href="{escape(link)}" rel="noopener noreferrer">{escape(link)}</a></li>'
@@ -348,6 +428,17 @@ def _card_html(card):
     )
     cves = [c for c in (cve_list or "").split(", ") if c]
     cve_text = ", ".join(cves[:12]) + (f" and {len(cves) - 12} more" if len(cves) > 12 else "")
+    if not headline:
+        # No AI text for this notice in this run: show the source facts only.
+        return f"""
+  <article class="card {urgent}">
+    <p class="urgency">{escape(urgency)}</p>
+    <h3>{escape(title or "Security advisory")}</h3>
+    <p>No plain-language summary is available for this notice yet. The original advisory title is shown;
+    ask your IT vendor to read the source below.</p>
+    <p class="small">Identifiers: {escape(cve_text)}</p>
+    <ul class="small">{link_items}</ul>
+  </article>"""
     return f"""
   <article class="card {urgent}">
     <p class="urgency">{escape(urgency)}</p>
@@ -380,50 +471,40 @@ def _table(headers, rows):
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
-def ask_model():
-    """Return (ok, message, detail). Never raises. Calls the model once per
-    app process and reuses the answer, so page reloads do not spend tokens."""
-    global _model_result
-    if _model_result is not None:
-        return _model_result
-    if not FOUNDRY_BASE_URL or not MODEL_DEPLOYMENT:
-        return False, "No model is configured.", ""
+def read_model_check(state):
+    """Return (ok, message, detail, question) from the model check of the run
+    the page shows (or the latest check, before sql/006). The page itself
+    never calls the model. Never raises."""
+    if not CONNECTION_STRING:
+        return False, "No database connection is configured.", "", ""
+    if state[0] in ("none", "error"):
+        return False, "No published run yet.", "", ""
     try:
-        from anthropic import AnthropicFoundry
-        from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+        from mssql_python import connect
 
-        token_provider = get_bearer_token_provider(
-            DefaultAzureCredential(), FOUNDRY_TOKEN_SCOPE
-        )
-        client = AnthropicFoundry(
-            azure_ad_token_provider=token_provider,
-            base_url=FOUNDRY_BASE_URL,
-            timeout=60.0,
-        )
-        response = client.messages.create(
-            model=MODEL_DEPLOYMENT,
-            max_tokens=120,
-            messages=[{"role": "user", "content": MODEL_TEST_PROMPT}],
-        )
-        text = "".join(
-            block.text for block in response.content if getattr(block, "type", "") == "text"
-        ).strip()
-        text = re.sub(r"\s*[\u2014\u2013]\s*", ", ", text)  # house style: no dash punctuation
-        asked_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        detail = (
-            f"Deployment: {MODEL_DEPLOYMENT}. Model reported: {response.model}. "
-            f"Tokens: {response.usage.input_tokens} in, "
-            f"{response.usage.output_tokens} out. Asked {asked_at}."
-        )
-        _model_result = (True, text, detail)
-        return _model_result
+        conn = connect(CONNECTION_STRING)
+        try:
+            cursor = conn.cursor()
+            cursor.execute("SELECT id, model_check FROM dbo.refresh_runs WHERE id = ? "
+                           "AND model_check IS NOT NULL", (state[1],))
+            row = cursor.fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            return False, "No refresh has run the model check yet.", "", ""
+        try:
+            check = json.loads(row[1])
+        except ValueError:
+            return False, f"The model check stored by run {row[0]} could not be read.", "", ""
+        if not check.get("ok"):
+            return False, f"The model could not be reached in run {row[0]}: {check.get('error', '')}", "", check.get("question", "")
+        detail = (f"Run {row[0]}. Deployment: {check.get('deployment')}. Model reported: "
+                  f"{check.get('model_reported')}. Tokens: {check.get('input_tokens')} in, "
+                  f"{check.get('output_tokens')} out.")
+        return True, check.get("answer", ""), detail, check.get("question", "")
     except Exception:
-        app.logger.exception("Model check failed")
-        return (
-            False,
-            "The model could not be reached. See the application log for the reason.",
-            "",
-        )
+        app.logger.exception("Model check could not be read")
+        return False, "No model check is stored yet (sql/006_catalogue_tags.sql adds it).", "", ""
 
 
 @app.route("/")
@@ -461,17 +542,18 @@ def home():
         '<p class="small">Most recent additions to the CISA catalog:</p>'
         if recent_table else ""
     )
-    screen_ok, screen_message, screen_rows = read_screening()
+    state = published_state()
+    screen_ok, screen_message, screen_rows = read_screening(state)
     screen_class = "ok" if screen_ok else "warn"
     screen_table = _table(
-        ["Rank", "Item", "Town profile match", "Why kept", "Newest date"],
+        ["Rank", "Item", "Kinds of equipment", "Why kept", "Newest date"],
         screen_rows,
     )
-    cards_ok, cards_message, card_rows = read_cards()
+    cards_ok, cards_message, card_rows = read_cards(state)
     cards_class = "ok" if cards_ok else "warn"
     cards_html = "".join(_card_html(card) for card in card_rows)
-    handled_html = _handled_html(*read_ms_handled())
-    model_ok, model_message, model_detail = ask_model()
+    handled_html = _handled_html(*read_ms_handled(state))
+    model_ok, model_message, model_detail, model_question = read_model_check(state)
     model_class = "ok" if model_ok else "warn"
     return f"""<!doctype html>
 <html lang="en">
@@ -514,8 +596,8 @@ def home():
 <body>
   <h1>Municipal Cybersecurity Dashboard</h1>
   <p class="note"><strong>Prototype.</strong> The app pulls public security feeds (CISA, Microsoft,
-  three firewall vendors and MS-ISAC) into Azure SQL Database, matches them by CVE, screens them against a generic town profile, and asks an AI model to
-  rewrite the kept items in plain language. The town profile is generic; it does not describe any real
+  three firewall vendors and MS-ISAC) into Azure SQL Database, matches them by CVE, matches each to the kinds of equipment and makers it names in a generic device catalogue, and asks an AI model to
+  rewrite the kept items in plain language. The catalogue is generic; it does not describe any real
   town. Everything on this page is live output.</p>
   <p class="tech"><strong>Architecture.</strong> A Python (Flask, gunicorn) app in a container on Azure
   Container Apps, scaled to zero when idle; the image is built in Azure Container Registry. Data is in
@@ -524,12 +606,13 @@ def home():
   the image or the configuration. The first load after an idle period can take up to a minute.</p>
   {waking_note}
   <h2>This period's notices</h2>
-  <p class="tech">Each notice is one call to <code>{escape(MODEL_DEPLOYMENT or 'the model')}</code> in Microsoft
-  Foundry (Anthropic Messages API, Data Zone Standard US deployment). The model is given only the advisory
-  text and returns JSON with a plain layer and a technical layer; urgency and order are set by code, not by
-  the model. Every request, including failures, is stored in <code>dbo.generation_records</code> with the
-  source text, rule, prompt, model, raw reply and token counts, and each notice links to its record. A
-  notice is regenerated only when a hash of its source, prompt and model changes.</p>
+  <p class="tech">Each AI-written notice comes from one request to <code>{escape(MODEL_DEPLOYMENT or 'the model')}</code> in
+  Microsoft Foundry (Anthropic Messages API, Data Zone Standard US deployment), made by the refresh, never by
+  this page; a reply that is not valid JSON is retried once. The model is given only the advisory text and
+  returns a plain layer and a technical layer; urgency and order are set by code. Every request, including
+  failures, is stored in <code>dbo.generation_records</code>. Text is reused until its source, prompt or model
+  changes; rank, urgency and links are worked out afresh each run, and the page shows the exact text version
+  recorded for the latest complete run. A notice without AI text shows its original advisory title.</p>
   <p class="{cards_class}">{escape(cards_message)}</p>
   {cards_html}
   {handled_html}
@@ -538,16 +621,19 @@ def home():
   aside unless the CVE is also in the CISA catalog.</p>
   <h2>How these were chosen</h2>
   <p class="tech">Deterministic Python, no model involved (<code>screening.py</code>). Rows from all sources
-  are merged on CVE ID, matched to <code>town_profile.json</code> by vendor and whole-word product terms,
-  then filtered, grouped and ranked by the rule below. Every profile-matched item, kept or dropped, is
+  are merged on CVE ID, matched to <code>device_catalogue.json</code> (every category-and-maker pair an advisory names, by maker and whole-word product terms),
+  then filtered, grouped and ranked by the rule below. Every matched item, kept or dropped, is
   written to <code>dbo.screening_results</code> with its reasons, so the decision trail can be queried.</p>
-  <p class="small">Keep rule: the item matches the town profile and (it is in the CISA Known Exploited
+  <p class="small">Keep rule: the item matches the device catalogue and (it is in the CISA Known Exploited
   Vulnerabilities catalog, or Microsoft reports it exploited, or Microsoft rates it Critical, or Cisco, Fortinet
   or Palo Alto Networks rates it Critical or High or reports it exploited, or MS-ISAC rates the risk to small
   government entities High). NIST NVD scores are used only for ranking. Fixes Microsoft
-  applies on its own side are set aside. Microsoft's monthly fixes are combined into one notice, and only the
-  newest month is shown, because Windows and Office updates are cumulative. A vendor or MS-ISAC advisory
-  covering several CVEs becomes one notice. Notices are ranked: known ransomware use or exploitation confirmed
+  applies on its own side are set aside. Microsoft's own fixes are combined into one notice per product family
+  (Windows, Office, Exchange, Edge and so on), keeping only each family's newest monthly release, because
+  updates within a family are cumulative. A vendor or MS-ISAC advisory covering several CVEs becomes one notice.
+  Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice
+  with confirmed exploitation, and to the most urgent notice for each kind of equipment and maker, up to a
+  budget of about 40 per run. Notices are ranked: known ransomware use or exploitation confirmed
   by Microsoft or the vendor first, then other items in the CISA catalog, then the rest; newest first, then
   highest severity score, within each group.</p>
   <p class="{screen_class}">{escape(screen_message)}</p>
@@ -574,10 +660,11 @@ def home():
   <p class="{status_class}">{escape(message)}</p>
   {table}
   <h2>Model check</h2>
-  <p class="tech">One test call per app start, cached, to prove the Foundry connection on its own: an Entra
-  token for scope <code>https://ai.azure.com/.default</code> from the managed identity, which holds the
-  Cognitive Services User role on the Foundry resource. No API key is used.</p>
-  <p class="small">Question sent: {escape(MODEL_TEST_PROMPT)}</p>
+  <p class="tech">One short test request made by each refresh (not by this page) to prove the Foundry
+  connection on its own: an Entra token for scope <code>https://ai.azure.com/.default</code> from the managed
+  identity, which holds the Cognitive Services User role on the Foundry resource. No API key is used. The
+  result is stored in <code>dbo.refresh_runs</code> and shown here.</p>
+  <p class="small">Question sent: {escape(model_question)}</p>
   <p class="{model_class}">{escape(model_message)}</p>
   <p class="small">{escape(model_detail)}</p>
   <footer>Page generated {now}.</footer>
@@ -593,7 +680,7 @@ def record(record_id):
         ("Record", "id"), ("Run", "run_id"), ("Card", "card_key"),
         ("Run started by", "started_by"), ("Requested (UTC)", "requested_at"),
         ("Time taken (ms)", "duration_ms"), ("Status", "status"), ("Error", "error"),
-        ("Town profile version", "profile_version"), ("Prompt version", "prompt_version"),
+        ("Catalogue or profile version", "profile_version"), ("Prompt version", "prompt_version"),
         ("Model deployment", "model_deployment"), ("Model reported", "model_reported"),
         ("Tokens in", "input_tokens"), ("Tokens out", "output_tokens"),
         ("Source fingerprint (SHA-256)", "source_hash"),

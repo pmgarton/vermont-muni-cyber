@@ -1,0 +1,1569 @@
+{
+ "catalogue_version": "device catalogue draft 3 (2026-12-21)",
+ "description": "Kinds of equipment and software a Vermont town office might run, with the makers in each and the rules used to match advisories to them. Generic: not an inventory of any real town. Coverage: 'direct' means the app reads that maker's own security advisories; 'indirect' means it relies on CISA and MS-ISAC.",
+ "lookback_days": 45,
+ "ai_budget": 40,
+ "display_limit": 10,
+ "categories": [
+  {
+   "id": "windows",
+   "name": "Windows computers and servers",
+   "exclude": [
+    "Xbox",
+    "Azure",
+    "Subsystem for Linux",
+    "Windows Admin Center",
+    "Mixed Reality"
+   ],
+   "makers": [
+    {
+     "id": "microsoft-windows",
+     "name": "Microsoft Windows",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Microsoft",
+       "terms": [
+        "Windows",
+        "Remote Desktop",
+        "Win32K",
+        "DNS Server",
+        "DHCP Server",
+        "NTFS",
+        "Print Spooler",
+        "Desktop Window Manager",
+        "Winlogon",
+        "Winsock",
+        "HTTP.sys",
+        "SMB"
+       ],
+       "exclude": [
+        "Hyper-V"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "office",
+   "name": "Office, email and documents",
+   "exclude": [
+    "Dynamics",
+    "Visio",
+    "Project"
+   ],
+   "makers": [
+    {
+     "id": "microsoft-365",
+     "name": "Microsoft 365 and Office",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Microsoft",
+       "terms": [
+        "Microsoft Office",
+        "Office",
+        "Excel",
+        "Word",
+        "Outlook",
+        "PowerPoint",
+        "OneNote",
+        "Microsoft Access",
+        "Teams",
+        "OneDrive",
+        "Microsoft 365"
+       ],
+       "exclude": [
+        "SharePoint",
+        "Office Online Server",
+        "Android",
+        "iOS",
+        "SDK",
+        "Agents"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "google-workspace",
+     "name": "Google Workspace",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Google",
+       "terms": [
+        "Workspace",
+        "Gmail",
+        "Google Docs",
+        "Google Drive"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "exchange",
+   "name": "Exchange email server (on site)",
+   "exclude": [
+    "Internet Key Exchange",
+    "IKE"
+   ],
+   "makers": [
+    {
+     "id": "microsoft-exchange",
+     "name": "Microsoft Exchange",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Microsoft",
+       "terms": [
+        "Exchange Server"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "browsers",
+   "name": "Web browsers",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "microsoft-edge",
+     "name": "Microsoft Edge",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Microsoft",
+       "terms": [
+        "Edge"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "google-chrome",
+     "name": "Google Chrome",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Google",
+       "terms": [
+        "Chrome",
+        "Chromium"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "mozilla-firefox",
+     "name": "Mozilla Firefox",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Mozilla",
+       "terms": [
+        "Firefox"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "apple-safari",
+     "name": "Apple Safari",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Apple",
+       "terms": [
+        "Safari",
+        "WebKit"
+       ],
+       "also_description": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pdf",
+   "name": "PDF software",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "adobe-acrobat",
+     "name": "Adobe Acrobat and Reader",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Adobe",
+       "terms": [
+        "Acrobat",
+        "Reader"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "foxit",
+     "name": "Foxit",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Foxit"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "phones",
+   "name": "Phones and tablets",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "apple-ios",
+     "name": "Apple iPhone and iPad",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Apple",
+       "terms": [
+        "iOS",
+        "iPadOS",
+        "iPhone",
+        "iPad",
+        "watchOS"
+       ],
+       "also_description": true
+      }
+     ]
+    },
+    {
+     "id": "android",
+     "name": "Android (Google Pixel, Samsung)",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Android"
+      },
+      {
+       "vendor": "Google",
+       "terms": [
+        "Android",
+        "Pixel"
+       ]
+      },
+      {
+       "vendor": "Samsung",
+       "terms": [
+        "Mobile",
+        "Android",
+        "Galaxy"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mac",
+   "name": "Mac computers",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "apple-macos",
+     "name": "Apple macOS",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Apple",
+       "terms": [
+        "macOS"
+       ],
+       "also_description": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "firewalls",
+   "name": "Firewalls and VPN",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "fortinet",
+     "name": "Fortinet",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Fortinet",
+       "prefixes": [
+        "FortiOS",
+        "FortiGate",
+        "FortiProxy",
+        "FortiWeb",
+        "FortiManager",
+        "FortiAnalyzer",
+        "FortiClient",
+        "FortiPAM",
+        "FortiSandbox",
+        "FortiADC"
+       ],
+       "terms": [
+        "SSL-VPN"
+       ],
+       "also_description": true
+      }
+     ]
+    },
+    {
+     "id": "sonicwall",
+     "name": "SonicWall",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "SonicWall",
+       "exclude": [
+        "Email Security"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "cisco",
+     "name": "Cisco",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Cisco",
+       "terms": [
+        "Adaptive Security Appliance",
+        "ASA",
+        "Firepower",
+        "Secure Firewall",
+        "Threat Defense",
+        "FTD",
+        "AnyConnect",
+        "Secure Client",
+        "Meraki MX"
+       ],
+       "prefixes": [
+        "MX"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "palo-alto",
+     "name": "Palo Alto Networks",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Palo Alto",
+       "terms": [
+        "PAN-OS",
+        "GlobalProtect",
+        "Cloud NGFW",
+        "Prisma Access"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "watchguard",
+     "name": "WatchGuard",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "WatchGuard"
+      }
+     ]
+    },
+    {
+     "id": "sophos",
+     "name": "Sophos",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Sophos",
+       "terms": [
+        "Firewall",
+        "XG",
+        "SFOS",
+        "UTM"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "zyxel-firewall",
+     "name": "Zyxel",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Zyxel",
+       "terms": [
+        "Firewall",
+        "USG",
+        "ZyWALL",
+        "ATP",
+        "VPN",
+        "NSG"
+       ],
+       "prefixes": [
+        "USG",
+        "ATP",
+        "VPN"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "ubiquiti-gateway",
+     "name": "Ubiquiti",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Ubiquiti",
+       "terms": [
+        "Dream Machine",
+        "Security Gateway",
+        "EdgeRouter",
+        "UniFi Gateway"
+       ],
+       "prefixes": [
+        "UDM",
+        "USG"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "netgate",
+     "name": "Netgate (pfSense)",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "terms": [
+        "pfSense"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "check-point",
+     "name": "Check Point",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Check Point"
+      }
+     ]
+    },
+    {
+     "id": "juniper",
+     "name": "Juniper",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Juniper",
+       "terms": [
+        "SRX",
+        "Firewall"
+       ],
+       "prefixes": [
+        "SRX"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "ivanti-vpn",
+     "name": "Ivanti",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Ivanti",
+       "terms": [
+        "Connect Secure",
+        "Pulse Connect",
+        "Policy Secure",
+        "Secure Access"
+       ]
+      },
+      {
+       "vendor": "Pulse Secure"
+      }
+     ]
+    },
+    {
+     "id": "citrix-netscaler",
+     "name": "Citrix NetScaler",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Citrix",
+       "terms": [
+        "NetScaler",
+        "Gateway",
+        "ADC"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "routers",
+   "name": "Routers, switches and Wi-Fi",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "netgear",
+     "name": "Netgear",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Netgear",
+       "exclude": [
+        "ReadyNAS"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "tp-link",
+     "name": "TP-Link",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "TP-Link"
+      }
+     ]
+    },
+    {
+     "id": "ubiquiti-network",
+     "name": "Ubiquiti",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Ubiquiti",
+       "terms": [
+        "UniFi",
+        "Access Point",
+        "Switch",
+        "AirMax",
+        "EdgeSwitch",
+        "UniFi Network"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "linksys",
+     "name": "Linksys",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Linksys"
+      }
+     ]
+    },
+    {
+     "id": "asus",
+     "name": "Asus",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "ASUS",
+       "terms": [
+        "Router",
+        "AiMesh",
+        "ZenWiFi"
+       ],
+       "prefixes": [
+        "RT-",
+        "GT-"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "cisco-network",
+     "name": "Cisco (Meraki, Small Business, Catalyst)",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Cisco",
+       "terms": [
+        "Meraki MR",
+        "Meraki MS",
+        "Meraki Go",
+        "Small Business",
+        "Catalyst",
+        "Switch",
+        "Router",
+        "Wireless",
+        "Access Point",
+        "IOS XE"
+       ],
+       "prefixes": [
+        "RV",
+        "MR",
+        "MS"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "hpe-aruba",
+     "name": "HPE Aruba",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Aruba"
+      },
+      {
+       "vendor": "Hewlett Packard Enterprise",
+       "terms": [
+        "Aruba",
+        "ArubaOS",
+        "Instant"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "d-link",
+     "name": "D-Link",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "D-Link"
+      }
+     ]
+    },
+    {
+     "id": "zyxel-network",
+     "name": "Zyxel",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Zyxel",
+       "terms": [
+        "Router",
+        "CPE",
+        "Access Point",
+        "Switch",
+        "DSL"
+       ],
+       "prefixes": [
+        "GS",
+        "XGS",
+        "NBG",
+        "VMG",
+        "EMG",
+        "NWA",
+        "WAX"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "fortinet-network",
+     "name": "Fortinet (FortiSwitch, FortiAP)",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Fortinet",
+       "prefixes": [
+        "FortiSwitch",
+        "FortiAP",
+        "FortiExtender",
+        "FortiWiFi"
+       ],
+       "also_description": true
+      }
+     ]
+    },
+    {
+     "id": "juniper-network",
+     "name": "Juniper (EX switches, Mist Wi-Fi)",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Juniper",
+       "terms": [
+        "Junos",
+        "EX Series",
+        "Switch",
+        "Router",
+        "Mist"
+       ],
+       "exclude": [
+        "SRX"
+       ],
+       "exclude_prefixes": [
+        "SRX"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "nas",
+   "name": "Network storage (NAS)",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "synology",
+     "name": "Synology",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Synology"
+      }
+     ]
+    },
+    {
+     "id": "qnap",
+     "name": "QNAP",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "QNAP"
+      }
+     ]
+    },
+    {
+     "id": "western-digital",
+     "name": "Western Digital",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Western Digital",
+       "terms": [
+        "My Cloud",
+        "NAS"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "netgear-nas",
+     "name": "Netgear ReadyNAS",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Netgear",
+       "terms": [
+        "ReadyNAS"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "asustor",
+     "name": "Asustor",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Asustor"
+      }
+     ]
+    },
+    {
+     "id": "buffalo",
+     "name": "Buffalo",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Buffalo",
+       "terms": [
+        "NAS",
+        "LinkStation",
+        "TeraStation"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "truenas",
+     "name": "TrueNAS",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "terms": [
+        "TrueNAS"
+       ]
+      },
+      {
+       "vendor": "iXsystems"
+      }
+     ]
+    },
+    {
+     "id": "zyxel-nas",
+     "name": "Zyxel NAS",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Zyxel",
+       "terms": [
+        "NAS"
+       ],
+       "prefixes": [
+        "NAS"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "backup",
+   "name": "Backup",
+   "exclude": [
+    "cPanel",
+    "Plesk",
+    "WHM"
+   ],
+   "makers": [
+    {
+     "id": "veeam",
+     "name": "Veeam",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Veeam"
+      }
+     ]
+    },
+    {
+     "id": "acronis",
+     "name": "Acronis",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Acronis"
+      }
+     ]
+    },
+    {
+     "id": "datto",
+     "name": "Datto",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Datto"
+      }
+     ]
+    },
+    {
+     "id": "barracuda-backup",
+     "name": "Barracuda Backup",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Barracuda",
+       "terms": [
+        "Backup"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "veritas",
+     "name": "Veritas",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Veritas",
+       "terms": [
+        "Backup Exec",
+        "NetBackup"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "commvault",
+     "name": "Commvault",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Commvault"
+      }
+     ]
+    },
+    {
+     "id": "n-able-cove",
+     "name": "N-able Cove",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "N-able",
+       "terms": [
+        "Cove",
+        "Backup"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "rubrik",
+     "name": "Rubrik",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Rubrik"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "remote_tools",
+   "name": "IT provider remote tools",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "connectwise",
+     "name": "ConnectWise (incl. ScreenConnect)",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "ConnectWise"
+      },
+      {
+       "terms": [
+        "ScreenConnect"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "teamviewer",
+     "name": "TeamViewer",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "TeamViewer"
+      }
+     ]
+    },
+    {
+     "id": "anydesk",
+     "name": "AnyDesk",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "AnyDesk"
+      }
+     ]
+    },
+    {
+     "id": "kaseya",
+     "name": "Kaseya",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Kaseya"
+      }
+     ]
+    },
+    {
+     "id": "n-able-rmm",
+     "name": "N-able (N-central, Take Control)",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "N-able",
+       "terms": [
+        "N-central",
+        "N-sight",
+        "Take Control",
+        "RMM"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "ninjaone",
+     "name": "NinjaOne",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "NinjaOne"
+      },
+      {
+       "vendor": "NinjaRMM"
+      }
+     ]
+    },
+    {
+     "id": "solarwinds",
+     "name": "SolarWinds",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "SolarWinds",
+       "terms": [
+        "Web Help Desk",
+        "Serv-U",
+        "N-central",
+        "Dameware"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "splashtop",
+     "name": "Splashtop",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Splashtop"
+      }
+     ]
+    },
+    {
+     "id": "beyondtrust",
+     "name": "BeyondTrust",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "BeyondTrust",
+       "terms": [
+        "Remote Support",
+        "Privileged Remote Access"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "identity",
+   "name": "Sign-in and identity",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "microsoft-identity",
+     "name": "Microsoft Entra and Active Directory",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Microsoft",
+       "terms": [
+        "Active Directory",
+        "Entra",
+        "Kerberos",
+        "NTLM",
+        "Azure AD"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "cisco-duo",
+     "name": "Cisco Duo and ISE",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Cisco",
+       "terms": [
+        "Duo",
+        "Identity Services Engine",
+        "ISE"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "okta",
+     "name": "Okta",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Okta"
+      }
+     ]
+    },
+    {
+     "id": "fortinet-auth",
+     "name": "Fortinet FortiAuthenticator and FortiToken",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Fortinet",
+       "prefixes": [
+        "FortiAuthenticator",
+        "FortiToken"
+       ],
+       "also_description": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "antivirus",
+   "name": "Antivirus and endpoint protection",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "microsoft-defender",
+     "name": "Microsoft Defender",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Microsoft",
+       "terms": [
+        "Microsoft Defender",
+        "Defender for Endpoint",
+        "Defender Antivirus",
+        "Malware Protection Engine"
+       ],
+       "exclude": [
+        "Defender Firewall"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "crowdstrike",
+     "name": "CrowdStrike",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "CrowdStrike"
+      }
+     ]
+    },
+    {
+     "id": "sentinelone",
+     "name": "SentinelOne",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "SentinelOne"
+      }
+     ]
+    },
+    {
+     "id": "sophos-endpoint",
+     "name": "Sophos endpoint",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Sophos",
+       "terms": [
+        "Endpoint",
+        "Intercept X",
+        "Central"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "trend-micro",
+     "name": "Trend Micro",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Trend Micro"
+      }
+     ]
+    },
+    {
+     "id": "palo-alto-cortex",
+     "name": "Palo Alto Networks Cortex XDR",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Palo Alto",
+       "terms": [
+        "Cortex XDR"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "fortinet-edr",
+     "name": "Fortinet FortiEDR",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Fortinet",
+       "prefixes": [
+        "FortiEDR"
+       ],
+       "also_description": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "email_security",
+   "name": "Email security",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "proofpoint",
+     "name": "Proofpoint",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Proofpoint"
+      }
+     ]
+    },
+    {
+     "id": "mimecast",
+     "name": "Mimecast",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Mimecast"
+      }
+     ]
+    },
+    {
+     "id": "barracuda-email",
+     "name": "Barracuda Email Security",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Barracuda",
+       "terms": [
+        "Email Security",
+        "ESG",
+        "Email"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "sonicwall-email",
+     "name": "SonicWall Email Security",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "SonicWall",
+       "terms": [
+        "Email Security"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "cisco-email",
+     "name": "Cisco Secure Email",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Cisco",
+       "terms": [
+        "Secure Email",
+        "Email Security Appliance",
+        "AsyncOS"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "fortinet-mail",
+     "name": "Fortinet FortiMail",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Fortinet",
+       "prefixes": [
+        "FortiMail"
+       ],
+       "also_description": true
+      }
+     ]
+    },
+    {
+     "id": "n-able-mailassure",
+     "name": "N-able MailAssure",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "N-able",
+       "terms": [
+        "MailAssure"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "virtualisation",
+   "name": "Servers and virtualisation",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "vmware",
+     "name": "VMware (ESXi, vCenter)",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "VMware"
+      },
+      {
+       "vendor": "Broadcom",
+       "terms": [
+        "VMware",
+        "ESXi",
+        "vCenter"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "microsoft-hyperv",
+     "name": "Microsoft Hyper-V",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Microsoft",
+       "terms": [
+        "Hyper-V"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "printers",
+   "name": "Printers and copiers",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "hp-print",
+     "name": "HP",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "HP",
+       "terms": [
+        "LaserJet",
+        "OfficeJet",
+        "Printer",
+        "MFP",
+        "PageWide",
+        "DesignJet"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "canon",
+     "name": "Canon",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Canon"
+      }
+     ]
+    },
+    {
+     "id": "xerox",
+     "name": "Xerox",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Xerox"
+      }
+     ]
+    },
+    {
+     "id": "brother",
+     "name": "Brother",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Brother"
+      }
+     ]
+    },
+    {
+     "id": "ricoh",
+     "name": "Ricoh",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Ricoh"
+      }
+     ]
+    },
+    {
+     "id": "konica-minolta",
+     "name": "Konica Minolta",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Konica Minolta"
+      }
+     ]
+    },
+    {
+     "id": "kyocera",
+     "name": "Kyocera",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Kyocera"
+      }
+     ]
+    },
+    {
+     "id": "lexmark",
+     "name": "Lexmark",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Lexmark"
+      }
+     ]
+    },
+    {
+     "id": "sharp",
+     "name": "Sharp",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Sharp",
+       "terms": [
+        "MFP",
+        "Printer"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "toshiba",
+     "name": "Toshiba",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Toshiba",
+       "terms": [
+        "MFP",
+        "e-STUDIO",
+        "Printer"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "presets": [
+  {
+   "id": "essentials",
+   "name": "Not sure: show me the essentials",
+   "description": "The most urgent notices from every kind of equipment.",
+   "categories": [
+    "windows",
+    "office",
+    "exchange",
+    "browsers",
+    "pdf",
+    "phones",
+    "mac",
+    "firewalls",
+    "routers",
+    "nas",
+    "backup",
+    "remote_tools",
+    "identity",
+    "antivirus",
+    "email_security",
+    "virtualisation",
+    "printers"
+   ]
+  },
+  {
+   "id": "small",
+   "name": "Small town office",
+   "description": "A clerk's office with a few computers; IT handled by an outside provider.",
+   "categories": [
+    "windows",
+    "office",
+    "browsers",
+    "pdf",
+    "phones",
+    "routers",
+    "printers",
+    "firewalls",
+    "backup",
+    "remote_tools",
+    "identity",
+    "antivirus"
+   ]
+  },
+  {
+   "id": "medium",
+   "name": "Medium town",
+   "description": "Several departments; a shared or contracted IT provider.",
+   "categories": [
+    "windows",
+    "office",
+    "browsers",
+    "pdf",
+    "phones",
+    "routers",
+    "printers",
+    "firewalls",
+    "backup",
+    "remote_tools",
+    "identity",
+    "antivirus",
+    "nas",
+    "email_security",
+    "virtualisation"
+   ]
+  },
+  {
+   "id": "large",
+   "name": "Large town or city",
+   "description": "Several sites or its own IT staff.",
+   "categories": [
+    "windows",
+    "office",
+    "exchange",
+    "browsers",
+    "pdf",
+    "phones",
+    "mac",
+    "firewalls",
+    "routers",
+    "nas",
+    "backup",
+    "remote_tools",
+    "identity",
+    "antivirus",
+    "email_security",
+    "virtualisation",
+    "printers"
+   ]
+  }
+ ],
+ "optional_any_size": [
+  "exchange",
+  "mac"
+ ]
+}

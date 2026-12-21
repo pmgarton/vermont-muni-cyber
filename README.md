@@ -13,8 +13,10 @@ and nothing here should be relied on for security decisions.
    security advisories, and MS-ISAC public advisories. For a few CVEs that no
    source scores, it looks up the score at NIST NVD.
 2. Merges records that describe the same flaw, using the CVE number.
-3. Keeps the items relevant to a generic small-town technology profile
-   (`prototype/town_profile.json`) that pass a fixed keep rule, and ranks them.
+3. Matches each advisory to every kind of equipment and maker it names, using a
+   generic device catalogue (`prototype/device_catalogue.json`), keeps those that
+   pass a fixed keep rule, and ranks them. Microsoft's fixes are grouped by
+   product family.
 4. Asks a language model to write each kept item as a plain-language notice with a
    technical section for the town's IT vendor. Every model request is stored.
 5. Shows the notices, the screening decisions and the feed status on one page.
@@ -35,11 +37,11 @@ town-specific or non-public data.
 - `prototype/app.py`: the web page
 - `prototype/feeds.py`: CISA and Microsoft feed readers
 - `prototype/vendor_feeds.py`: Cisco, Fortinet, Palo Alto Networks, MS-ISAC and NVD readers
-- `prototype/screening.py`: matching across sources, the town profile and the keep rule
+- `prototype/screening.py`: matching across sources, the device catalogue, the keep rule and ranking
 - `prototype/cards.py`: the prompt and the model call for each notice
 - `prototype/refresh.py`: the refresh run, started by an operator
 - `prototype/sql/`: table scripts, run by an administrator in order
-- `prototype/town_profile.json`: the generic town profile
+- `prototype/device_catalogue.json`: kinds of equipment, makers, matching rules and presets
 
 ## Refresh
 
