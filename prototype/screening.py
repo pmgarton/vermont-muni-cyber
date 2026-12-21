@@ -194,7 +194,11 @@ def rule_reasons(item):
         reasons.append("vendor reports exploited")
     if item.get("vendor_severity") in ("Critical", "High"):
         reasons.append(f"vendor rates {item['vendor_severity']}")
-    if item.get("msisac") and item["msisac"]["risk_small"] == "High":
+    # MS-ISAC's rating covers a whole advisory. For Microsoft's own fixes it
+    # would pull every fix in the monthly roll-up into the monthly notice, so
+    # Microsoft items keep Microsoft's own rule (Critical or exploited).
+    if (item.get("msisac") and item["msisac"]["risk_small"] == "High"
+            and "msrc" not in item["sources"]):
         reasons.append("MS-ISAC rates High for small governments")
     return reasons
 

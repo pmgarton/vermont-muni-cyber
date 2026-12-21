@@ -178,16 +178,23 @@ def write_cards(cursor, run_id, started_by, kept_cards, profile_version):
 
         if client is None:
             client = cards.make_client()
-        outcome = cards.generate(client, source_text)
-        cursor.execute(_INSERT_GENERATION, (
-            run_id, card["card_key"], started_by[:200], outcome["duration_ms"],
-            outcome["status"], outcome["error"], cards.RULE_TEXT,
-            profile_version[:100], cards.PROMPT_VERSION, digest, source_text,
-            cards.SYSTEM_PROMPT, outcome["user_prompt"], cards.MODEL_DEPLOYMENT,
-            outcome["model_reported"], outcome["raw_response"],
-            outcome["input_tokens"], outcome["output_tokens"],
-        ))
-        generation_id = cursor.fetchone()[0]
+        # A reply that is not valid JSON is retried once; both attempts are recorded.
+        for attempt in (1, 2):
+            outcome = cards.generate(client, source_text)
+            cursor.execute(_INSERT_GENERATION, (
+                run_id, card["card_key"], started_by[:200], outcome["duration_ms"],
+                outcome["status"], outcome["error"], cards.RULE_TEXT,
+                profile_version[:100], cards.PROMPT_VERSION, digest, source_text,
+                cards.SYSTEM_PROMPT, outcome["user_prompt"], cards.MODEL_DEPLOYMENT,
+                outcome["model_reported"], outcome["raw_response"],
+                outcome["input_tokens"], outcome["output_tokens"],
+            ))
+            generation_id = cursor.fetchone()[0]
+            if outcome["status"] == "ok" or "cut off" in outcome["error"]:
+                break
+            if attempt == 1:
+                print(f"  {card['rank']:>2}. {card['card_key']}: reply not usable "
+                      f"(record {generation_id}); trying once more.")
 
         if outcome["status"] != "ok":
             failed += 1
