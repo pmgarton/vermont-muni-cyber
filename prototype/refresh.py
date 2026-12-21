@@ -569,6 +569,45 @@ def run(started_by, screen_only=False, with_cards=True):
         conn.close()
 
 
+LOG_PATH = "/tmp/refresh.log"
+
+
+def start_detached(arguments):
+    """Start the refresh as a background process inside the container and
+    return at once. The operator's exec session can then close (or drop)
+    without ending the run. Output goes to LOG_PATH; read it with --log."""
+    import subprocess
+
+    command = [sys.executable, "-u", os.path.abspath(__file__), "--by", arguments.by]
+    if arguments.screen_only:
+        command.append("--screen-only")
+    if arguments.no_cards:
+        command.append("--no-cards")
+    with open(LOG_PATH, "w") as log:
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
+                                   stdin=subprocess.DEVNULL, start_new_session=True)
+    print(f"Refresh started in the background (process {process.pid}).")
+    print("Keep the app awake (min-replicas 1) until it finishes.")
+    print("Check progress with:  python refresh.py --log")
+    return 0
+
+
+def show_log(lines=40):
+    """Print the end of the background refresh log and whether it finished."""
+    try:
+        with open(LOG_PATH) as log:
+            content = log.read().splitlines()
+    except FileNotFoundError:
+        print("No background refresh log on this replica (it may have restarted).")
+        return 1
+    for line in content[-lines:]:
+        print(line)
+    finished = any(line.startswith("Run ") and (line.endswith(" finished.") or line.endswith(" failed."))
+                   for line in content)
+    print("\n[finished]" if finished else "\n[still running: check again in a minute]")
+    return 0
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Refresh the advisory feeds.")
     parser.add_argument("--by", default="operator (command line)",
@@ -578,5 +617,13 @@ if __name__ == "__main__":
                              "(for example after editing device_catalogue.json).")
     parser.add_argument("--no-cards", action="store_true",
                         help="Do not call the model; stop after screening.")
+    parser.add_argument("--detach", action="store_true",
+                        help="Run in the background inside the container and return at once.")
+    parser.add_argument("--log", action="store_true",
+                        help="Show the end of the background refresh log.")
     arguments = parser.parse_args()
+    if arguments.log:
+        sys.exit(show_log())
+    if arguments.detach:
+        sys.exit(start_detached(arguments))
     sys.exit(run(arguments.by, arguments.screen_only, not arguments.no_cards))
