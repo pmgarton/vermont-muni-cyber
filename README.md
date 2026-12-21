@@ -19,10 +19,16 @@ and nothing here should be relied on for security decisions.
    product family.
 4. Asks a language model to write each kept item as a plain-language notice with a
    technical section for the town's IT vendor. Every model request is stored.
-5. Shows the notices, the screening decisions and the feed status on one page.
+5. Shows the notices, the screening decisions and the feed status on one page. A
+   viewer chooses a starting point (essentials, or a small, medium or large town)
+   and the kinds of equipment and makers their office uses; the page filters the
+   notices in the browser. Choices are never sent to the server and are stored in
+   the browser only if the viewer asks.
 
 Only public sources are used; none needs an account or key. The app holds no
 town-specific or non-public data.
+
+
 
 ## Technology
 
@@ -35,6 +41,7 @@ town-specific or non-public data.
 ## Repository layout
 
 - `prototype/app.py`: the web page
+- `prototype/static/panel.js`: the selection panel (runs in the viewer's browser; no network requests)
 - `prototype/feeds.py`: CISA and Microsoft feed readers
 - `prototype/vendor_feeds.py`: Cisco, Fortinet, Palo Alto Networks, MS-ISAC and NVD readers
 - `prototype/screening.py`: matching across sources, the device catalogue, the keep rule and ranking

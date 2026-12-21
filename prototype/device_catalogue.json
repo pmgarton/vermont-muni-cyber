@@ -1,5 +1,5 @@
 {
- "catalogue_version": "device catalogue draft 3 (2026-12-21)",
+ "catalogue_version": "device catalogue draft 4 (2026-12-21)",
  "description": "Kinds of equipment and software a Vermont town office might run, with the makers in each and the rules used to match advisories to them. Generic: not an inventory of any real town. Coverage: 'direct' means the app reads that maker's own security advisories; 'indirect' means it relies on CISA and MS-ISAC.",
  "lookback_days": 45,
  "ai_budget": 40,
@@ -263,6 +263,173 @@
         "Mobile",
         "Android",
         "Galaxy"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "phone_system",
+   "name": "Office phone system",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "mitel",
+     "name": "Mitel (MiVoice, MiCollab)",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Mitel",
+       "terms": [
+        "MiCollab",
+        "MiVoice",
+        "MiContact Center",
+        "MiCloud",
+        "Phone",
+        "Phones",
+        "SIP",
+        "IP Phone",
+        "MiVoice Connect"
+       ],
+       "also_description": true
+      }
+     ]
+    },
+    {
+     "id": "avaya",
+     "name": "Avaya",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Avaya",
+       "terms": [
+        "Aura",
+        "Communication Manager",
+        "Session Manager",
+        "IP Office",
+        "IX Workplace",
+        "one-X",
+        "Phone",
+        "Phones",
+        "IP Phone",
+        "Call Center Elite",
+        "Deskphone",
+        "Deskphones",
+        "IP Deskphone",
+        "IP Deskphones"
+       ],
+       "exclude_names": [
+        "Ethernet Routing Switch",
+        "Wireless LAN",
+        "Access Point"
+       ],
+       "prefixes": [
+        "J1"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "3cx",
+     "name": "3CX",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "3CX"
+      }
+     ]
+    },
+    {
+     "id": "cisco-voice",
+     "name": "Cisco (Unified Communications, IP phones)",
+     "coverage": "direct",
+     "rules": [
+      {
+       "vendor": "Cisco",
+       "terms": [
+        "Unified Communications Manager",
+        "Unified CM",
+        "CUCM",
+        "Unity Connection",
+        "IP Phone",
+        "IP Phones",
+        "Conference Phone",
+        "IP Conference Phone",
+        "Webex Calling",
+        "Emergency Responder",
+        "Unified Contact Center Express"
+       ],
+       "prefixes": [
+        "SPA",
+        "CP-6",
+        "CP-7",
+        "CP-8",
+        "CP-9"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "grandstream",
+     "name": "Grandstream",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Grandstream",
+       "terms": [
+        "IP PBX",
+        "PBX",
+        "IP Phone",
+        "Phone",
+        "Phones",
+        "VoIP",
+        "SIP"
+       ],
+       "prefixes": [
+        "UCM",
+        "GXP",
+        "GRP",
+        "GXV",
+        "HT8",
+        "WP8",
+        "DP7"
+       ],
+       "exclude_names": [
+        "GWN",
+        "Access Point"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "yealink",
+     "name": "Yealink",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Yealink",
+       "terms": [
+        "IP Phone",
+        "Phone",
+        "Phones",
+        "SIP",
+        "DECT",
+        "Device Management"
+       ],
+       "exclude_names": [
+        "MeetingBar",
+        "Room System"
+       ],
+       "prefixes": [
+        "SIP-T",
+        "T3",
+        "T4",
+        "T5",
+        "W5",
+        "W6",
+        "W7",
+        "CP9"
        ]
       }
      ]
@@ -604,18 +771,23 @@
         "Meraki MR",
         "Meraki MS",
         "Meraki Go",
-        "Small Business",
         "Catalyst",
         "Switch",
         "Router",
-        "Wireless",
         "Access Point",
-        "IOS XE"
+        "IOS XE",
+        "Wireless LAN Controller",
+        "Catalyst Wireless",
+        "Aironet",
+        "Wireless Controller"
        ],
        "prefixes": [
-        "RV",
+        "CBS",
         "MR",
-        "MS"
+        "MS",
+        "RV",
+        "SF",
+        "SG"
        ]
       }
      ]
@@ -1483,6 +1655,7 @@
     "browsers",
     "pdf",
     "phones",
+    "phone_system",
     "mac",
     "firewalls",
     "routers",
@@ -1506,6 +1679,7 @@
     "browsers",
     "pdf",
     "phones",
+    "phone_system",
     "routers",
     "printers",
     "firewalls",
@@ -1525,6 +1699,7 @@
     "browsers",
     "pdf",
     "phones",
+    "phone_system",
     "routers",
     "printers",
     "firewalls",
@@ -1548,6 +1723,7 @@
     "browsers",
     "pdf",
     "phones",
+    "phone_system",
     "mac",
     "firewalls",
     "routers",

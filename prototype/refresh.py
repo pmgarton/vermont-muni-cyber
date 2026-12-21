@@ -273,7 +273,7 @@ def write_cards(cursor, run_id, started_by, kept_cards, profile_version):
 
 
 def screen_and_save(cursor, run_id):
-    """Read every stored advisory, apply the town profile and the keep rule,
+    """Read every stored advisory, apply the device catalogue and the keep rule,
     and save what was considered. Returns (note, kept_cards, profile_version)."""
     profile = screening.load_catalogue()
     profile["profile_version"] = profile.get("catalogue_version", "device catalogue")
@@ -328,7 +328,8 @@ def screen_and_save(cursor, run_id):
         f"{counts['in_window']} published since {counts['cutoff']} "
         f"({profile['lookback_days']} days); {counts['matched_profile']} matched "
         f"the device catalogue; {counts['passed_cves']} CVEs passed the keep rule "
-        f"({counts['set_aside']} set aside as fixed on Microsoft's side), "
+        f"(and {counts['set_aside']} more would have, but Microsoft fixes them on its own side; they "
+        f"are among the items under \"No action needed\"), "
         f"in {counts['cards_possible']} possible notices; {counts['cards']} selected for AI "
         f"writing (budget {profile.get('ai_budget', 40)}); any without AI text are shown "
         f"with their original advisory titles."
@@ -549,7 +550,7 @@ def run(started_by, screen_only=False, with_cards=True):
 
         # Mark the run complete before the cards: the feeds are saved even
         # if a later step fails.
-        print("Matching by CVE and screening against the town profile...")
+        print("Matching by CVE and screening against the device catalogue...")
         screen_and_write(cursor, run_id, started_by, with_cards)
         print(f"Run {run_id} finished.")
         return 0

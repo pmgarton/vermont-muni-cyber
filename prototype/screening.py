@@ -1,10 +1,10 @@
-"""Match advisories across sources and screen them against the town profile.
+"""Match advisories across sources and screen them against the device catalogue.
 
 Pure functions: no database and no network here, so the rules can be tested
 and read on their own.
 
 The keep rule (agreed 2026-11):
-    an item is kept when it matches the town profile
+    an item is kept when it matches the device catalogue
     AND (it is in the CISA KEV catalog
          OR Microsoft reports it as exploited
          OR Microsoft rates it Critical).
@@ -22,8 +22,10 @@ Practical additions (2026-12-04, revised 2026-12-21):
     - each item is matched to every category-and-maker pair in the device
       catalogue that it names (device_catalogue.json);
     - Microsoft's own fixes are combined into one card per update family
-      (Windows, Office, Exchange, Edge) and monthly release; only the newest
-      release of each family is kept;
+      (Windows, Office, Exchange, Edge) and monthly release; an older release
+      is dropped only when the newest one can be expected to include its
+      fixes, and is always kept when it holds a fix known to be exploited
+      (see _newest_monthly_only);
     - every card is ranked (known ransomware use or confirmed exploitation
       first, then other CISA KEV items, then the rest; within each group
       newest first, then highest severity score); `ai_budget` cards get an
@@ -74,8 +76,10 @@ def _has_prefix(prefix, text):
     name, for example 'MX' in 'MX64' or 'FortiSwitch' in 'FortiSwitchOS'.
     Short letter prefixes (four letters or fewer, such as MX, RV, GS, NAS)
     must be followed directly by a digit, so 'MX record', 'MRA' or 'GSM' do
-    not match. A prefix ending in '-' (such as RT-) is followed by anything."""
-    if prefix[-1].isalpha() and len(prefix) <= 4:
+    not match. Short prefixes ending in a digit (three characters or fewer,
+    such as T4 or J1) also need another digit, so 'T46S' matches and a bare
+    'T4' does not. A prefix ending in '-' (such as RT-) is followed by anything."""
+    if (prefix[-1].isalpha() and len(prefix) <= 4) or (prefix[-1].isdigit() and len(prefix) <= 3):
         rest = r"\d[A-Za-z0-9-]*"
     else:
         rest = r"[A-Za-z0-9-]*"
@@ -238,6 +242,12 @@ def _rule_evidence(rule, vendors, names, wider):
         return ""
     if any(_has_prefix(prefix, wider) for prefix in rule.get("exclude_prefixes", [])):
         return ""
+    # exclude_names: checked against the product and title only, so a passing
+    # mention in a description cannot remove a strong product match.
+    if any(_has_term(term, names) for term in rule.get("exclude_names", [])):
+        return ""
+    if any(_has_prefix(prefix, names) for prefix in rule.get("exclude_name_prefixes", [])):
+        return ""
     terms = rule.get("terms")
     prefixes = rule.get("prefixes")
     if not terms and not prefixes:
@@ -325,7 +335,8 @@ def _score(value):
 
 
 SERVICE_SIDE_NOTE = "set aside: Microsoft says no customer action is required"
-SUPERSEDED_NOTE = "superseded: a newer Microsoft monthly release is shown; its updates include this fix"
+SUPERSEDED_NOTE = ("superseded: a newer Microsoft monthly release covering the same products is shown; "
+                   "updates within this family are normally cumulative")
 
 
 def _card_sort(cards):
@@ -378,33 +389,115 @@ def microsoft_family(item):
     return ""
 
 
+# Families whose monthly updates are cumulative for the whole family: the
+# Windows cumulative update, Edge, and Exchange security updates. Office is
+# not treated as one block: an Office release supersedes an older one only
+# when it covers every Office application the older release fixed, because
+# some Office installations are updated application by application.
+CUMULATIVE_FAMILIES = {"windows", "browsers", "exchange"}
+
+
+# Office applications named in Microsoft's titles, normalised. A title that
+# names none of them (for example "Microsoft Office Remote Code Execution")
+# is generic: the code cannot tell what it covers.
+_OFFICE_APPS = [
+    ("Excel", "Excel"), ("Word", "Word"), ("Outlook", "Outlook"), ("PowerPoint", "PowerPoint"),
+    ("OneNote", "OneNote"), ("Microsoft Access", "Access"), ("Office Access", "Access"),
+    ("Visio", "Visio"), ("Publisher", "Publisher"), ("Teams", "Teams"), ("OneDrive", "OneDrive"),
+]
+
+
+_APP_WORDS = r"(?:Excel|Word|Outlook|PowerPoint|OneNote|Visio|Publisher)"
+_ACCESS_IN_LIST = re.compile(
+    r"\b" + _APP_WORDS + r"(?:\s*,\s*" + _APP_WORDS + r")*\s*(?:,|and|&)\s*(?:Microsoft\s+)?Access\b"
+    r"|\bAccess\s*(?:,|and|&)\s*(?:Microsoft\s+)?" + _APP_WORDS + r"\b", re.IGNORECASE)
+
+
+def _office_apps(card):
+    """(applications, generic): the Office applications this card's fixes
+    name, and whether any fix names none. "Access" counts as the application
+    only as "Microsoft Access", "Office Access" or in a list of applications
+    ("Excel and Access"), never as the security word ("Unauthorized Access")."""
+    apps, generic = set(), False
+    for member in card["members"]:
+        title = member.get("title") or ""
+        found = {name for term, name in _OFFICE_APPS if _has_term(term, title)}
+        if _ACCESS_IN_LIST.search(title):
+            found.add("Access")
+        apps |= found
+        generic = generic or not found
+    return apps, generic
+
+
+_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _release_order(card):
+    """Order Microsoft releases by their release month ('2026-Dec'), falling
+    back to the newest fix date when the release name cannot be read."""
+    release = card["members"][0].get("ms_release") or ""
+    year, _, month = release.partition("-")
+    if year.isdigit() and month in _MONTHS:
+        return (int(year), _MONTHS.index(month) + 1)
+    newest = max(str(m["ms_date"] or "") for m in card["members"])
+    if len(newest) >= 7 and newest[:4].isdigit() and newest[5:7].isdigit():
+        return (int(newest[:4]), int(newest[5:7]))
+    return (0, 0)
+
+
+def _covers(newer, older):
+    """True only when the newer release can be expected to include the older
+    one's fixes. Uncertain coverage counts as not covered."""
+    if older["family"] in CUMULATIVE_FAMILIES:
+        return True
+    older_apps, older_generic = _office_apps(older)
+    newer_apps, _ = _office_apps(newer)
+    return bool(older_apps) and not older_generic and older_apps <= newer_apps
+
+
 def _newest_monthly_only(cards):
-    """Keep only the newest Microsoft monthly card for each product family.
-    Within one family (Windows, Office, Exchange, Edge and so on) Microsoft's
-    updates are cumulative, so the newest release also installs the earlier
-    months' fixes. A newer Windows release does not supersede an older
-    Exchange fix, so families are handled separately. Items in superseded
-    releases stay in the screening results with a note saying why."""
+    """Keep only the newest Microsoft monthly card for each product family,
+    where the newer release can be expected to include the older fixes.
+
+    Windows, Edge and Exchange updates are cumulative within the family, so
+    an older release is superseded by the newest one. An Office release
+    supersedes an older one only when it covers every Office application the
+    older one fixed. An older release that holds a fix known to be exploited
+    always stays visible: the code has no proof that the newer release
+    replaces that fix. A kept older release carries newer_release, so its
+    notice asks the IT vendor to confirm the latest updates cover its fixes.
+    Items in superseded releases stay in the screening results with a note."""
     newest = {}
     for card in cards:
         if card["kind"] != "microsoft_monthly":
             continue
-        date_of = max(m["ms_date"] for m in card["members"])
+        order = _release_order(card)
         family = card["family"]
-        if family not in newest or date_of > newest[family][0]:
-            newest[family] = (date_of, card)
-    keep = {id(entry[1]) for entry in newest.values()}
-    # An older release that holds a fix known to be exploited stays visible:
-    # the code has no proof that the newer release replaces that fix.
+        if family not in newest or order > newest[family][0]:
+            newest[family] = (order, card)
+    # Two releases of one family that resolve to the same month cannot be put
+    # in order reliably: keep every release of that family.
+    tied = {family for family, (order, chosen) in newest.items()
+            if sum(1 for c in cards if c["kind"] == "microsoft_monthly" and c["family"] == family
+                   and _release_order(c) == order) > 1}
+    kept = []
     for card in cards:
-        if card["kind"] == "microsoft_monthly" and any(
-                m["in_kev"] or m["ms_exploited"] for m in card["members"]):
-            keep.add(id(card))
-    for card in cards:
-        if card["kind"] == "microsoft_monthly" and id(card) not in keep:
+        if card["kind"] != "microsoft_monthly":
+            kept.append(card)
+            continue
+        latest = newest[card["family"]][1]
+        if card is latest or card["family"] in tied:
+            kept.append(card)
+            continue
+        exploited = any(m["in_kev"] or m["ms_exploited"] for m in card["members"])
+        covered = _covers(latest, card)
+        if exploited or not covered:
+            card["newer_release"] = latest["members"][0]["ms_release"]
+            kept.append(card)
+        else:
             for member in card["members"]:
                 member["note"] = SUPERSEDED_NOTE
-    return [c for c in cards if c["kind"] != "microsoft_monthly" or id(c) in keep]
+    return kept
 
 
 def build_cards(passed, profile):
@@ -412,8 +505,8 @@ def build_cards(passed, profile):
 
     Microsoft's own fixes become one card per product family and monthly
     release (card_key 'microsoft-<category>-<release>', for example
-    microsoft-windows-2026-Dec), and only the newest release of each family
-    is kept. A vendor or MS-ISAC advisory covering several CVEs is one card.
+    microsoft-windows-2026-Dec); older releases are dropped only as
+    _newest_monthly_only allows. A vendor or MS-ISAC advisory covering several CVEs is one card.
     Every other item is its own card (card_key = the CVE id). Each card
     carries the category-and-maker pairs of its members.
     """

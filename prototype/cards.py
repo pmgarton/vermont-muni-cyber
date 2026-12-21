@@ -11,7 +11,7 @@ import os
 import re
 import time
 
-PROMPT_VERSION = "cards-v5 (2026-12-21)"
+PROMPT_VERSION = "cards-v6 (2026-12-21)"
 FOUNDRY_BASE_URL = os.getenv("FOUNDRY_BASE_URL", "")
 MODEL_DEPLOYMENT = os.getenv("MODEL_DEPLOYMENT", "")
 FOUNDRY_TOKEN_SCOPE = "https://ai.azure.com/.default"
@@ -28,7 +28,8 @@ RULE_TEXT = (
     "lookback window are not considered. Items Microsoft marks 'Customer Action "
     "Required: No' are set aside unless they are in the CISA catalog. Microsoft's "
     "fixes are combined into one card per update family (Windows, Office, Exchange, "
-    "Edge), newest release of each family only; a vendor or MS-ISAC advisory "
+    "Edge); an older release is replaced by the newest one when the newer release covers "
+    "the same products, and is kept when it holds a fix known to be exploited; a vendor or MS-ISAC advisory "
     "covering several CVEs is one card. Every card is ranked: known ransomware use or "
     "exploitation confirmed by Microsoft or the vendor first, then other items in the "
     "CISA catalog, then the rest; within each group newest first, then highest "
@@ -45,7 +46,7 @@ You will be given SOURCE text taken from public advisories (the CISA Known Explo
 
 Rules you must follow:
 1. Use only what the SOURCE says. Do not add facts, version numbers, dates, steps or product names that are not in the SOURCE. If the SOURCE does not say something, do not guess.
-1a. Do not add advice, precautions or tips of your own (for example about browsing habits, passwords, backups or record keeping). The only actions you may give are: ask the IT vendor to check whether the town uses the product, and carry out the action the SOURCE itself requires.
+1a. Do not add advice, precautions or tips of your own (for example about browsing habits, passwords, backups or record keeping). The only actions you may give are: ask the IT vendor to check whether the town uses the product, carry out the action the SOURCE itself requires, and (only when the SOURCE has a "Newer release:" line) ask the IT vendor to confirm that the latest updates installed cover the fixes in this notice.
 1b. Mention ransomware only if the SOURCE contains the line "Known use in ransomware campaigns: Known".
 2. You do not know what any particular town runs. Never say a town is or is not affected. Say what kind of product is involved and that the town or its IT vendor should check whether they use it. The notice will be shown to towns that chose this kind of equipment, so do not refer to a town profile.
 3. Plain layer: everyday words, short sentences, no acronyms unless explained, no jargon. A reader with no technical background must understand it.
@@ -54,10 +55,13 @@ Rules you must follow:
 6. Keep identifiers such as CVE numbers out of the plain layer; put them in the technical layer.
 7. Write the headline in sentence case: capitalise only the first word and proper names.
 8. When the SOURCE is Microsoft's monthly security updates for one product family combined into one notice, write about that family's updates as a whole and name the family (for example Windows, or Office and Microsoft 365). Use the counts exactly as the SOURCE gives them; for example, do not call all the fixes Critical unless the Critical count equals the total. In the technical layer give the counts and the product families, and name at most three CVE identifiers, choosing those known to be exploited first. Do not list every fix.
-9. If the SOURCE contains an "Older flaw:" line, say plainly in the plain layer that this is an older flaw, first catalogued in that year, that has only recently been added to the federal list of flaws used in attacks. Do not write as if the flaw were newly discovered.
+9. If the SOURCE contains an "Older flaw:" line, say plainly in the plain layer that this is not a new flaw (its identifier dates from the year the line gives) and that the federal list of flaws used in attacks added it only in the month and year the line gives. Do not say when the flaw was discovered or first catalogued, and do not write as if it were new.
 10. When the SOURCE is one vendor or MS-ISAC advisory covering several vulnerabilities, write about the advisory as a whole and name at most three CVE identifiers in the technical layer.
 11. Say a flaw is being used in attacks only if the SOURCE says so (CISA catalog, Microsoft, or the vendor reports it exploited). A severity rating alone does not mean attacks are happening.
-12. Be brief. The whole reply must stay well under 600 words.
+12. Do not use relative time words such as "this month", "last month", "this week" or "recently released" for a release or advisory. Name the month and year the SOURCE gives.
+13. Name a severity rating (for example Critical or High) only when the SOURCE gives that rating for this notice, and give it with the name of who rated it. The CISA catalog does not rate severity: do not call a flaw that only the CISA catalog lists "critical". Do not say "most" or "all" fixes have a rating unless the counts in the SOURCE show it.
+14. If the SOURCE contains a "Newer release:" line, the plain layer must tell the reader to ask the IT vendor to confirm that the fixes in this notice are installed, for example by checking that the latest updates for that product family are installed and cover them. Do not say that the newer updates certainly include these fixes, and do not tell the reader to install only the older month's updates.
+15. Be brief. The whole reply must stay well under 600 words.
 
 Reply with one JSON object and nothing else, with exactly these keys:
 {
@@ -81,8 +85,8 @@ def _age_line(cve_id, kev_date):
     cve_year, kev_year = int(match.group(1)), int(kev_date[:4])
     if kev_year - cve_year < OLDER_FLAW_YEARS:
         return ""
-    return (f"Older flaw: this CVE number was assigned in {cve_year}; CISA added it to the "
-            f"catalog in {kev_year}, so it is an older flaw only recently confirmed as used in attacks.")
+    return (f"Older flaw: this CVE identifier carries the year {cve_year}, so the flaw is not new; "
+            f"CISA added it to the catalog of flaws used in attacks on {kev_date[:10]}.")
 
 
 def _member_block(member):
@@ -191,6 +195,9 @@ def build_source_text(card):
         "Type of notice: Microsoft's monthly security updates for one product family, combined into one notice.",
         f"Product family: {card.get('family_name') or ', '.join(card.get('categories') or [])}",
         f"Microsoft release: {release}",
+        *([f"Newer release: Microsoft has also published its {card['newer_release']} updates for this family. "
+           "This code cannot confirm that those updates include the fixes in this notice; the IT vendor "
+           "should confirm that these fixes are installed."] if card.get("newer_release") else []),
         f"Fixes in this notice that passed the keep rule: {len(members)}",
         f"Of these, rated Critical by Microsoft: {len(critical)}",
         f"Of these, known to be exploited (CISA catalog or Microsoft): {len(exploited)}",

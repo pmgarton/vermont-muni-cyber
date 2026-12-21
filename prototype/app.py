@@ -6,9 +6,12 @@ Microsoft Entra authentication (no database password).
 Step 3: the page shows a reply from a model deployed in Microsoft Foundry,
 also signed in with Microsoft Entra authentication (no API key).
 """
+import base64
+import hashlib
 import json
 import os
 import re
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 
 from flask import Flask
@@ -43,6 +46,39 @@ FEED_NAMES = [
 
 
 _start_logged = False
+
+
+def _safe_url(link):
+    """The link if it is a plain http or https address with a host name, else ''."""
+    try:
+        parts = urlsplit((link or "").strip())
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return ""
+    return (link or "").strip()
+
+
+_EM_DASH = re.compile(r"\s*\u2014\s*")
+
+
+_HREF = re.compile(r'href="([^"]*)"')
+
+
+def _clean_page(page):
+    """House style for the whole public page, applied once at the end so no
+    field can slip through: an em dash inside a link address is percent-
+    encoded (the link still goes to the same place), and every other em dash
+    becomes a comma. The panel script contains none, so its CSP hash is
+    unchanged. The /record audit page is not cleaned."""
+    page = _HREF.sub(lambda m: 'href="' + m.group(1).replace("\u2014", "%E2%80%94") + '"', page)
+    return _EM_DASH.sub(", ", page)
+
+
+def _plain(text):
+    """Source text for display: house style allows no em dashes. The stored
+    record keeps the original wording for audit."""
+    return _EM_DASH.sub(", ", text or "")
 
 
 def read_database():
@@ -294,67 +330,61 @@ def published_state():
 
 
 def read_cards(state):
-    """Return (ok, message, cards) for the run chosen by published_state(),
-    most urgent first. A notice without AI text (outside the budget, or its
-    writing failed) is shown with its original advisory title. Never raises."""
+    """Return (ok, message, cards, run_catalogue_version) for the run chosen by published_state():
+    every possible notice of that run, most urgent first, each with the
+    category-and-maker pairs it concerns. The viewer's browser filters them;
+    nothing about the viewer's choices reaches the server. A notice without AI
+    text is shown with its original advisory title. Never raises."""
     kind, run_id = state
     if kind == "error":
-        return False, "The notices could not be read.", []
+        return False, "The notices could not be read.", [], ""
     if kind == "none":
         return False, ("The first refresh with the new layout has not finished yet. "
-                       "Notices will appear when it has."), []
+                       "Notices will appear when it has."), [], ""
+    if kind == "legacy":
+        return False, "The database needs sql/006_catalogue_tags.sql before notices can be shown.", [], ""
     try:
         from mssql_python import connect
 
         conn = connect(CONNECTION_STRING)
         try:
             cursor = conn.cursor()
-            if kind == "run":
-                cursor.execute(
-                    "SELECT r.rank_position, r.urgency, c.headline, c.what_happened, "
-                    "c.affects_us, c.what_to_do, c.technical, r.links, r.cve_list, "
-                    "c.generation_id, c.created_at, g.model_reported, r.kind, r.title "
-                    "FROM dbo.run_cards AS r "
-                    "LEFT JOIN dbo.cards AS c ON c.id = r.card_id "
-                    "LEFT JOIN dbo.generation_records AS g ON g.id = c.generation_id "
-                    "WHERE r.run_id = ? AND r.rank_position <= ? ORDER BY r.rank_position",
-                    (run_id, DISPLAY_LIMIT),
-                )
-                found = [tuple(row) for row in cursor.fetchall()]
-                cursor.execute("SELECT COUNT(*), SUM(CASE WHEN card_id IS NULL THEN 0 ELSE 1 END) "
-                               "FROM dbo.run_cards WHERE run_id = ?", (run_id,))
-                possible, written = cursor.fetchone()
-                message = (f"Showing the {len(found)} most urgent of {possible} possible notices "
-                           f"(run {run_id}); {written or 0} have AI-written text.")
-            else:
-                cursor.execute(
-                    "SELECT TOP 1 id FROM dbo.refresh_runs "
-                    "WHERE status = 'ok' AND cards_count IS NOT NULL ORDER BY id DESC"
-                )
-                last = cursor.fetchone()
-                if last is None:
-                    return False, "No cards have been written yet.", []
-                cursor.execute(
-                    "SELECT k.rank_position, c.urgency, c.headline, c.what_happened, "
-                    "c.affects_us, c.what_to_do, c.technical, c.links, c.cve_list, "
-                    "c.generation_id, c.created_at, g.model_reported, c.kind, NULL "
-                    "FROM (SELECT DISTINCT card_key, rank_position FROM dbo.screening_results "
-                    "      WHERE run_id = ? AND kept = 1) AS k "
-                    "JOIN dbo.cards AS c ON c.card_key = k.card_key AND c.status = 'current' "
-                    "JOIN dbo.generation_records AS g ON g.id = c.generation_id "
-                    "ORDER BY k.rank_position",
-                    (last[0],),
-                )
-                found = [tuple(row) for row in cursor.fetchall()][:DISPLAY_LIMIT]
-                message = f"{len(found)} notices, most urgent first."
+            cursor.execute(
+                "SELECT r.rank_position, r.urgency, c.headline, c.what_happened, "
+                "c.affects_us, c.what_to_do, c.technical, r.links, r.cve_list, "
+                "c.generation_id, c.created_at, g.model_reported, r.kind, r.title, "
+                "r.reasons, r.card_key, r.in_ai_budget "
+                "FROM dbo.run_cards AS r "
+                "LEFT JOIN dbo.cards AS c ON c.id = r.card_id "
+                "LEFT JOIN dbo.generation_records AS g ON g.id = c.generation_id "
+                "WHERE r.run_id = ? ORDER BY r.rank_position",
+                (run_id,),
+            )
+            names = ["rank", "urgency", "headline", "what_happened", "affects_us", "what_to_do",
+                     "technical", "links", "cve_list", "generation_id", "created_at",
+                     "model_reported", "kind", "title", "reasons", "card_key", "in_ai_budget"]
+            found = [dict(zip(names, row)) for row in cursor.fetchall()]
+            cursor.execute("SELECT card_key, category_id, maker_id FROM dbo.card_tags WHERE run_id = ?",
+                           (run_id,))
+            tags = {}
+            for card_key, category_id, maker_id in cursor.fetchall():
+                tags.setdefault(card_key, []).append((category_id, maker_id))
+            cursor.execute("SELECT profile_version FROM dbo.refresh_runs WHERE id = ?", (run_id,))
+            found_version = cursor.fetchone()
+            run_catalogue = (found_version[0] if found_version else "") or ""
         finally:
             conn.close()
         if not found:
-            return False, "No notices are ready for this run.", []
-        return True, message, found
+            return False, "No notices are ready for this run.", [], ""
+        for card in found:
+            card["tags"] = sorted(tags.get(card["card_key"], []))
+        written = sum(1 for card in found if card["headline"])
+        message = (f"{len(found)} possible notices this period (run {run_id}); {written} have AI-written "
+                   f"text. Without any choices, the {min(DISPLAY_LIMIT, len(found))} most urgent are shown.")
+        return True, message, found, run_catalogue
     except Exception:
         app.logger.exception("Cards could not be read")
-        return False, "The notices could not be read.", []
+        return False, "The notices could not be read.", [], ""
 
 
 def read_ms_handled(state=("legacy", None)):
@@ -399,9 +429,10 @@ def _handled_html(ok, rows):
     flagged = sum(1 for row in rows if row[6])
     body = "".join(
         f'<tr><td>{escape("" if r[0] is None else str(r[0]))}</td>'
-        f'<td><a href="{escape(r[5] or "")}" rel="noopener noreferrer">{escape(r[1])}</a></td>'
-        f'<td>{escape(r[2] or "")}</td><td>{escape(r[3] or "")}</td>'
-        f'<td>{escape(r[4] or "")}</td>'
+        + (f'<td><a href="{escape(_safe_url(r[5]))}" rel="noopener noreferrer">{escape(_plain(r[1]))}</a></td>'
+           if _safe_url(r[5]) else f'<td>{escape(_plain(r[1]))}</td>')
+        + f'<td>{escape(_plain(r[2]))}</td><td>{escape(_plain(r[3]))}</td>'
+        f'<td>{escape(_plain(r[4]))}</td>'
         f'<td>{"Yes" if r[6] else ""}</td></tr>'
         for r in rows
     )
@@ -411,50 +442,142 @@ def _handled_html(ok, rows):
     <summary>No action needed: {len(rows)} {noun} Microsoft has fixed on its side (show)</summary>
     <p class="small">Microsoft applies these fixes to its own online services, so there is nothing for a
     town to install. They are listed for completeness, in Microsoft's own words; no AI text is used here.
-    {flagged} of them matched the device catalogue and would otherwise have appeared as a notice
-    (marked "Yes" in the last column).</p>
+    {len(rows) - flagged} of them would not have been shown anyway (they did not match the device
+    catalogue or did not meet the keep rule); {flagged} matched the catalogue and met the keep rule, so
+    they would otherwise have appeared as a notice (marked "Yes" in the last column).</p>
     <table><thead><tr><th>Published</th><th>CVE</th><th>Product</th><th>Microsoft's title</th>
     <th>Microsoft rating</th><th>Would otherwise have been shown</th></tr></thead><tbody>{body}</tbody></table>
   </details>"""
 
 
+def _load_catalogue():
+    """The device catalogue shipped with the app: kinds of equipment, makers,
+    coverage and presets for the selection panel. Never raises."""
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "device_catalogue.json")
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except Exception:
+        app.logger.exception("Device catalogue could not be read")
+        return {"categories": [], "presets": []}
+
+
+CATALOGUE = _load_catalogue()
+
+
+def _load_script():
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "panel.js")
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+    except Exception:
+        app.logger.exception("Panel script could not be read")
+        return ""
+
+
+# The selection panel's script, inlined into the page. It filters the notices
+# already on the page; it makes no network requests.
+PANEL_SCRIPT = _load_script()
+_SCRIPT_HASH = base64.b64encode(hashlib.sha256(PANEL_SCRIPT.encode("utf-8")).digest()).decode("ascii")
+CONTENT_SECURITY_POLICY = (
+    "default-src 'none'; "
+    f"script-src 'sha256-{_SCRIPT_HASH}'; "
+    "style-src 'unsafe-inline'; "
+    "img-src 'self'; "
+    "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+)
+
+
+@app.after_request
+def _security_headers(response):
+    """The page's only script is the panel, allowed by its hash; it may not
+    connect anywhere or submit forms."""
+    response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+CATEGORY_NAMES = {c["id"]: c["name"] for c in CATALOGUE.get("categories", [])}
+MAKER_NAMES = {(c["id"], m["id"]): m["name"]
+               for c in CATALOGUE.get("categories", []) for m in c["makers"]}
+
+
+def _panel_data(run_catalogue=""):
+    """What the selection panel needs, as JSON for the page's own script."""
+    data = {
+        "display_limit": DISPLAY_LIMIT,
+        "catalogue_version": CATALOGUE.get("catalogue_version", ""),
+        "run_catalogue_version": run_catalogue,
+        "presets": [{"id": p["id"], "name": p["name"], "description": p.get("description", ""),
+                     "categories": p["categories"]} for p in CATALOGUE.get("presets", [])],
+        "optional_any_size": CATALOGUE.get("optional_any_size", []),
+        "categories": [{"id": c["id"], "name": c["name"],
+                        "makers": [{"id": m["id"], "name": m["name"],
+                                    "direct": m.get("coverage") == "direct"} for m in c["makers"]]}
+                       for c in CATALOGUE.get("categories", [])],
+    }
+    # Safe inside a <script type="application/json"> element.
+    return json.dumps(data, ensure_ascii=True).replace("</", "<\\/")
+
+
+def _tag_label(category_id, maker_id):
+    return (f"{CATEGORY_NAMES.get(category_id, category_id)}: "
+            f"{MAKER_NAMES.get((category_id, maker_id), maker_id)}")
+
+
 def _card_html(card):
-    (rank, urgency, headline, what_happened, affects_us, what_to_do, technical,
-     links, cve_list, generation_id, created_at, model_reported, kind, title) = card
-    urgent = "urgent" if str(urgency).startswith("Act now") else "routine"
+    urgent = "urgent" if str(card["urgency"]).startswith("Act now") else "routine"
     link_items = "".join(
         f'<li><a href="{escape(link)}" rel="noopener noreferrer">{escape(link)}</a></li>'
-        for link in (links or "").splitlines() if link.startswith("http")
+        for link in (_safe_url(line) for line in (card["links"] or "").splitlines()) if link
     )
-    cves = [c for c in (cve_list or "").split(", ") if c]
+    cves = [c for c in (card["cve_list"] or "").split(", ") if c]
     cve_text = ", ".join(cves[:12]) + (f" and {len(cves) - 12} more" if len(cves) > 12 else "")
-    if not headline:
-        # No AI text for this notice in this run: show the source facts only.
+    tags = card.get("tags") or []
+    data_tags = " ".join(f"{c}/{m}" for c, m in tags)
+    concerns = "; ".join(_tag_label(c, m) for c, m in tags) or "not tagged"
+    hidden = "" if card["rank"] <= DISPLAY_LIMIT else " hidden"
+    why = f"""
+    <details class="why">
+      <summary>Why am I seeing this?</summary>
+      <p class="small"><span class="why-match"></span> It concerns: {escape(concerns)}.
+      Kept because: {escape(card["reasons"] or "it met the keep rule")}. Ranked {int(card["rank"])} of all
+      possible notices this period by urgency, then date, then severity score.</p>
+    </details>"""
+    attributes = (f'class="card {urgent}" data-tags="{escape(data_tags)}" data-rank="{int(card["rank"])}" '
+                  f'data-ai="{1 if card["headline"] else 0}"{hidden}')
+    if not card["headline"]:
+        reason = ("The AI text for this notice could not be produced in this run."
+                  if card["in_ai_budget"] else
+                  "No plain-language summary was written for this notice: AI text goes to the most urgent "
+                  "notices first, up to a budget each run.")
         return f"""
-  <article class="card {urgent}">
-    <p class="urgency">{escape(urgency)}</p>
-    <h3>{escape(title or "Security advisory")}</h3>
-    <p>No plain-language summary is available for this notice yet. The original advisory title is shown;
-    ask your IT vendor to read the source below.</p>
-    <p class="small">Identifiers: {escape(cve_text)}</p>
-    <ul class="small">{link_items}</ul>
+  <article {attributes}>
+    <p class="urgency">{escape(card["urgency"])}</p>
+    <h3 class="c-head">{escape(_plain(card["title"]) or "Security advisory")}</h3>
+    <p class="small">{reason} The original advisory title is shown; ask your IT vendor to read the source
+    below.</p>
+    <p class="small">Identifiers: <span class="c-ids">{escape(cve_text)}</span></p>
+    <ul class="small c-links">{link_items}</ul>
+    {why}
   </article>"""
+    generation_id = int(card["generation_id"])
     return f"""
-  <article class="card {urgent}">
-    <p class="urgency">{escape(urgency)}</p>
-    <h3>{escape(headline)}</h3>
-    <p><strong>What happened.</strong> {escape(what_happened)}</p>
-    <p><strong>Does this affect us?</strong> {escape(affects_us)}</p>
-    <p><strong>What to do.</strong> {escape(what_to_do)}</p>
+  <article {attributes}>
+    <p class="urgency">{escape(card["urgency"])}</p>
+    <h3 class="c-head">{escape(card["headline"])}</h3>
+    <p><strong>What happened.</strong> {escape(card["what_happened"])}</p>
+    <p><strong>Does this affect us?</strong> {escape(card["affects_us"])}</p>
+    <p><strong>What to do.</strong> <span class="c-todo">{escape(card["what_to_do"])}</span></p>
     <details>
       <summary>For your IT vendor</summary>
-      <p>{escape(technical)}</p>
-      <p class="small">Identifiers: {escape(cve_text)}</p>
-      <ul class="small">{link_items}</ul>
+      <p class="c-tech">{escape(card["technical"])}</p>
+      <p class="small">Identifiers: <span class="c-ids">{escape(cve_text)}</span></p>
+      <ul class="small c-links">{link_items}</ul>
     </details>
-    <p class="small">Written by an AI model ({escape(model_reported or 'unknown')}) from public advisories on
-    {escape(str(created_at))} UTC. Not reviewed by a person.
-    <a href="/record/{int(generation_id)}">How this notice was written (record {int(generation_id)})</a></p>
+    {why}
+    <p class="small">Written by an AI model ({escape(card["model_reported"] or 'unknown')}) from public advisories on
+    {escape(str(card["created_at"]))} UTC. Not reviewed by a person.
+    <a href="/record/{generation_id}">How this notice was written (record {generation_id})</a></p>
   </article>"""
 
 
@@ -464,7 +587,7 @@ def _table(headers, rows):
     head = "".join(f"<th>{escape(h)}</th>" for h in headers)
     body = "".join(
         "<tr>" + "".join(
-            f"<td>{escape('' if value is None else str(value))}</td>" for value in row
+            f"<td>{escape(_plain('' if value is None else str(value)))}</td>" for value in row
         ) + "</tr>"
         for row in rows
     )
@@ -549,13 +672,27 @@ def home():
         ["Rank", "Item", "Kinds of equipment", "Why kept", "Newest date"],
         screen_rows,
     )
-    cards_ok, cards_message, card_rows = read_cards(state)
+    cards_ok, cards_message, card_rows, run_catalogue = read_cards(state)
     cards_class = "ok" if cards_ok else "warn"
     cards_html = "".join(_card_html(card) for card in card_rows)
+    panel_html = ""
+    if card_rows and PANEL_SCRIPT and CATALOGUE.get("categories") and CATALOGUE.get("presets"):
+        panel_html = f"""
+  <section id="choose" class="panel" hidden aria-labelledby="choose-heading">
+    <h2 id="choose-heading">Choose your equipment</h2>
+    <p class="small">Pick a starting point, then tick the kinds of equipment your office uses. Open
+    "Makers" under a kind to narrow it to the makers you have. The notices below change to match.</p>
+  </section>
+  <noscript><p class="small">With JavaScript turned on you can choose the kinds of equipment your office
+  uses. Without it, the {DISPLAY_LIMIT} most urgent notices are shown.</p></noscript>
+  <script type="application/json" id="panel-data">{_panel_data(run_catalogue)}</script>"""
+        panel_script = f"<script>{PANEL_SCRIPT}</script>"
+    else:
+        panel_script = ""
     handled_html = _handled_html(*read_ms_handled(state))
     model_ok, model_message, model_detail, model_question = read_model_check(state)
     model_class = "ok" if model_ok else "warn"
-    return f"""<!doctype html>
+    page = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -591,6 +728,23 @@ def home():
     pre {{ white-space: pre-wrap; word-wrap: break-word; background: #F4F6F8;
            border: 1px solid #C9D3DE; padding: .75rem; font-size: .82rem; }}
     footer {{ margin-top: 2rem; color: #5A6472; font-size: .85rem; }}
+    .panel {{ border: 1px solid #C9D3DE; border-radius: 4px; background: #F7F9FB; padding: .25rem 1.1rem 1rem; margin: 1rem 0; }}
+    .panel fieldset {{ border: 0; padding: 0; margin: .8rem 0; }}
+    .panel legend {{ font-weight: 600; color: #1F3A5F; margin-bottom: .4rem; }}
+    .presets {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .5rem; }}
+    .preset {{ border: 1px solid #C9D3DE; border-radius: 4px; background: #fff; padding: .4rem .6rem; }}
+    .cats {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: .3rem 1rem; }}
+    .cat label {{ font-weight: 600; }}
+    .makers summary {{ font-weight: 400; font-size: .85rem; }}
+    .maker {{ display: block; font-weight: 400 !important; font-size: .9rem; margin-left: 1.2rem; }}
+    .block {{ display: block; }}
+    .actions {{ display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; margin: .8rem 0 .3rem; }}
+    .panel button, button.more {{ font: inherit; padding: .35rem .8rem; border: 1px solid #1F3A5F; border-radius: 4px;
+                                 background: #fff; color: #1F3A5F; cursor: pointer; }}
+    .panel button:focus-visible, button.more:focus-visible, .panel input:focus-visible {{ outline: 3px solid #B7791F; outline-offset: 2px; }}
+    .copy-area {{ width: 100%; min-height: 8rem; margin-top: .5rem; }}
+    details.why {{ margin: .3rem 0; }}
+    details.why summary {{ font-weight: 400; font-size: .85rem; }}
   </style>
 </head>
 <body>
@@ -612,9 +766,14 @@ def home():
   returns a plain layer and a technical layer; urgency and order are set by code. Every request, including
   failures, is stored in <code>dbo.generation_records</code>. Text is reused until its source, prompt or model
   changes; rank, urgency and links are worked out afresh each run, and the page shows the exact text version
-  recorded for the latest complete run. A notice without AI text shows its original advisory title.</p>
+  recorded for the latest complete run. A notice without AI text shows its original advisory title. Every
+  possible notice is sent with the page, tagged with the kinds of equipment and makers it concerns, and the
+  panel below filters them in your browser: your choices are never sent to the server.</p>
   <p class="{cards_class}">{escape(cards_message)}</p>
+  {panel_html}
+  <div id="notice-list">
   {cards_html}
+  </div>
   {handled_html}
   <p class="tech">The collapsed list above is read straight from <code>dbo.advisories</code>: every
   Microsoft-issued CVE whose CVRF record carries "Customer Action Required: No". The screening sets these
@@ -629,14 +788,18 @@ def home():
   or Palo Alto Networks rates it Critical or High or reports it exploited, or MS-ISAC rates the risk to small
   government entities High). NIST NVD scores are used only for ranking. Fixes Microsoft
   applies on its own side are set aside. Microsoft's own fixes are combined into one notice per product family
-  (Windows, Office, Exchange, Edge and so on), keeping only each family's newest monthly release, because
-  updates within a family are cumulative. A vendor or MS-ISAC advisory covering several CVEs becomes one notice.
+  (Windows, Office, Exchange, Edge). An older monthly release is replaced by the newest one when that is
+  expected to include its fixes (Windows, Edge and Exchange updates are cumulative; an Office release only
+  when it covers the same Office applications), and is kept, with a request to confirm its fixes are
+  installed, when it holds a fix known to be exploited. A vendor or MS-ISAC advisory covering several CVEs becomes one notice.
   Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice
   with confirmed exploitation, and to the most urgent notice for each kind of equipment and maker, up to a
   budget of about 40 per run. Notices are ranked: known ransomware use or exploitation confirmed
   by Microsoft or the vendor first, then other items in the CISA catalog, then the rest; newest first, then
   highest severity score, within each group.</p>
   <p class="{screen_class}">{escape(screen_message)}</p>
+  <p class="small">The table shows the {DISPLAY_LIMIT} most urgent notices across all equipment, before any
+  choices in the panel above.</p>
   {screen_table}
   <h2>Advisory feeds</h2>
   <p class="tech"><code>refresh.py</code> downloads the CISA Known Exploited Vulnerabilities JSON catalog,
@@ -668,8 +831,10 @@ def home():
   <p class="{model_class}">{escape(model_message)}</p>
   <p class="small">{escape(model_detail)}</p>
   <footer>Page generated {now}.</footer>
+  {panel_script}
 </body>
 </html>"""
+    return _clean_page(page)
 
 
 @app.route("/record/<int:record_id>")
