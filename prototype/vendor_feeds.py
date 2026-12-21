@@ -212,7 +212,9 @@ def load_cisco(cutoff=""):
     entries = parse_cisco_index(fetch_text(CISCO_INDEX_URL))
     recent = [e for e in entries if _recent(e[2], cutoff)][:MAX_ADVISORY_FILES]
     records, failures = [], 0
-    for advisory_id, link, _ in recent:
+    for number, (advisory_id, link, _) in enumerate(recent, start=1):
+        if number % 5 == 0:
+            print(f"    {number}/{len(recent)} Cisco advisories read", flush=True)
         page = ("https://sec.cloudapps.cisco.com/security/center/content/"
                 f"CiscoSecurityAdvisory/{advisory_id}")
         try:
@@ -276,6 +278,8 @@ def load_fortinet(cutoff=""):
         url = csaf_for.get(index)
         if url and record["severity"] in ("Critical", "High") and looked_up < MAX_ADVISORY_FILES:
             looked_up += 1
+            if looked_up % 5 == 0:
+                print(f"    {looked_up} Fortinet CSAF files read", flush=True)
             try:
                 found = parse_csaf(fetch_json(url), SOURCE_FORTINET, "Fortinet", record["source_url"])
                 found = [r for r in found if _CVE.fullmatch(r["cve_id"])]
@@ -401,7 +405,9 @@ def msisac_records(entry, details):
 def load_msisac(cutoff=""):
     entries = [e for e in parse_msisac_rss(fetch_text(MSISAC_URL)) if _recent(e["date"], cutoff)]
     records, failures = [], 0
-    for entry in entries[:MAX_ADVISORY_FILES]:
+    for number, entry in enumerate(entries[:MAX_ADVISORY_FILES], start=1):
+        if number % 5 == 0:
+            print(f"    {number}/{min(len(entries), MAX_ADVISORY_FILES)} MS-ISAC pages read", flush=True)
         try:
             details = parse_msisac_page(fetch_text(entry["url"], accept="text/html"))
         except Exception:
@@ -456,9 +462,13 @@ def load_nvd_scores(cve_ids):
             record = parse_nvd(fetch_json(NVD_URL.format(cve=cve)))
         except Exception:
             failures += 1
-            continue
+            record = None
         if record:
             records.append(record)
+        # One line per lookup: keeps the operator's exec session from going
+        # idle (Azure drops a silent connection) and shows progress.
+        print(f"    {position + 1}/{len(cve_ids)} {cve}: "
+              f"{record['cvss_base'] + ' ' + record['severity'] if record else 'no score'}", flush=True)
     note = f"{len(cve_ids)} looked up, {len(records)} scored"
     if failures:
         note += f", {failures} failed"
