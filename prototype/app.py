@@ -6,6 +6,7 @@ Microsoft Entra authentication (no database password).
 Step 3: the page shows a reply from a model deployed in Microsoft Foundry,
 also signed in with Microsoft Entra authentication (no API key).
 """
+import json
 import os
 import re
 from datetime import datetime, timezone
@@ -33,6 +34,16 @@ MODEL_TEST_PROMPT = (
     "In one sentence, tell a Vermont town clerk why installing software "
     "updates promptly matters."
 )
+
+FEED_NAMES = [
+    ("cisa_kev", "CISA Known Exploited Vulnerabilities"),
+    ("msrc", "Microsoft security updates"),
+    ("cisco", "Cisco PSIRT"),
+    ("fortinet", "Fortinet PSIRT"),
+    ("paloalto", "Palo Alto Networks"),
+    ("msisac", "MS-ISAC advisories"),
+    ("nvd", "NIST NVD scores (lookups)"),
+]
 
 _model_result = None  # cached after the first success, so reloads cost nothing
 
@@ -99,15 +110,35 @@ def read_feeds():
             cursor.execute(
                 "SELECT source, COUNT(*), SUM(CAST(exploited AS INT)), "
                 "SUM(CASE WHEN severity = 'Critical' THEN 1 ELSE 0 END), "
-                "MAX(date_published) FROM dbo.advisories GROUP BY source ORDER BY source"
+                "SUM(CASE WHEN severity = 'High' THEN 1 ELSE 0 END), "
+                "MAX(date_published) FROM dbo.advisories GROUP BY source"
             )
-            names = {"cisa_kev": "CISA Known Exploited Vulnerabilities",
-                     "msrc": "Microsoft security updates"}
-            summary = [
-                (names.get(row[0], row[0]), row[1], row[2],
-                 "not rated by CISA" if row[0] == "cisa_kev" else row[3], row[4])
-                for row in cursor.fetchall()
-            ]
+            stored = {row[0]: row for row in cursor.fetchall()}
+            summary = []
+            for source, name in FEED_NAMES:
+                row = stored.get(source)
+                if row is None:
+                    continue
+                if source == "cisa_kev":
+                    rating = "not rated by CISA"
+                elif source == "msrc":
+                    rating = f"{row[3]} Critical"
+                elif source == "msisac":
+                    rating = f"{row[4]} High for small governments"
+                elif source == "nvd":
+                    rating = "scores only"
+                else:
+                    rating = f"{row[3]} Critical, {row[4]} High"
+                exploited = "" if source in ("msisac", "nvd", "paloalto") else row[2]
+                summary.append((name, row[1], exploited, rating, row[5]))
+            health = None
+            try:
+                cursor.execute("SELECT TOP 1 feed_counts FROM dbo.refresh_runs "
+                               "WHERE feed_counts IS NOT NULL ORDER BY id DESC")
+                found = cursor.fetchone()
+                health = json.loads(found[0]) if found and found[0] else None
+            except Exception:
+                health = None
             cursor.execute(
                 "SELECT COUNT(*) FROM dbo.advisories AS m WHERE m.source = 'msrc' "
                 "AND EXISTS (SELECT 1 FROM dbo.advisories AS k "
@@ -129,6 +160,14 @@ def read_feeds():
             f"Microsoft entries ({new_count} new). Microsoft "
             f"vulnerabilities that also appear in the CISA catalog: {overlap}."
         )
+        if health:
+            parts = [f"{h['name']} {h['count']}" + ("" if h["ok"] else " (PROBLEM)")
+                     for h in health.values()]
+            problems = [h["name"] for h in health.values() if not h["ok"]]
+            message += " Feeds in the latest full run: " + "; ".join(parts) + "."
+            if problems:
+                message += " Problem: " + ", ".join(problems) + " returned nothing or failed."
+                status = "problem"
         return status == "ok", message, summary, recent
     except Exception:
         app.logger.exception("Feed summary failed")
@@ -412,7 +451,7 @@ def home():
     feeds_ok, feeds_message, feed_summary, feed_recent = read_feeds()
     feeds_class = "ok" if feeds_ok else "warn"
     summary_table = _table(
-        ["Source", "Advisories", "Known exploited", "Rated Critical", "Newest"],
+        ["Source", "Records stored", "Reported exploited", "Ratings", "Newest"],
         feed_summary,
     )
     recent_table = _table(
@@ -474,8 +513,8 @@ def home():
 </head>
 <body>
   <h1>Municipal Cybersecurity Dashboard</h1>
-  <p class="note"><strong>Prototype.</strong> The app pulls two public advisory feeds into Azure SQL
-  Database, matches them by CVE, screens them against a generic town profile, and asks an AI model to
+  <p class="note"><strong>Prototype.</strong> The app pulls public security feeds (CISA, Microsoft,
+  three firewall vendors and MS-ISAC) into Azure SQL Database, matches them by CVE, screens them against a generic town profile, and asks an AI model to
   rewrite the kept items in plain language. The town profile is generic; it does not describe any real
   town. Everything on this page is live output.</p>
   <p class="tech"><strong>Architecture.</strong> A Python (Flask, gunicorn) app in a container on Azure
@@ -498,23 +537,30 @@ def home():
   Microsoft-issued CVE whose CVRF record carries "Customer Action Required: No". The screening sets these
   aside unless the CVE is also in the CISA catalog.</p>
   <h2>How these were chosen</h2>
-  <p class="tech">Deterministic Python, no model involved (<code>screening.py</code>). Rows from both sources
+  <p class="tech">Deterministic Python, no model involved (<code>screening.py</code>). Rows from all sources
   are merged on CVE ID, matched to <code>town_profile.json</code> by vendor and whole-word product terms,
   then filtered, grouped and ranked by the rule below. Every profile-matched item, kept or dropped, is
   written to <code>dbo.screening_results</code> with its reasons, so the decision trail can be queried.</p>
   <p class="small">Keep rule: the item matches the town profile and (it is in the CISA Known Exploited
-  Vulnerabilities catalog, or Microsoft reports it exploited, or Microsoft rates it Critical). Fixes Microsoft
+  Vulnerabilities catalog, or Microsoft reports it exploited, or Microsoft rates it Critical, or Cisco, Fortinet
+  or Palo Alto Networks rates it Critical or High or reports it exploited, or MS-ISAC rates the risk to small
+  government entities High). NIST NVD scores are used only for ranking. Fixes Microsoft
   applies on its own side are set aside. Microsoft's monthly fixes are combined into one notice, and only the
-  newest month is shown, because Windows and Office updates are cumulative. Notices
-  are ranked: known ransomware use or Microsoft-confirmed exploitation first, then other items in the CISA
-  catalog, then the rest; newest first within each group.</p>
+  newest month is shown, because Windows and Office updates are cumulative. A vendor or MS-ISAC advisory
+  covering several CVEs becomes one notice. Notices are ranked: known ransomware use or exploitation confirmed
+  by Microsoft or the vendor first, then other items in the CISA catalog, then the rest; newest first, then
+  highest severity score, within each group.</p>
   <p class="{screen_class}">{escape(screen_message)}</p>
   {screen_table}
   <h2>Advisory feeds</h2>
-  <p class="tech"><code>refresh.py</code> downloads the CISA Known Exploited Vulnerabilities JSON catalog and
-  the Microsoft Security Response Center CVRF v3 documents for this month and last, keeps the CVEs Microsoft
-  itself issued, and upserts them into <code>dbo.advisories</code> through a staging table. Both sources are
-  public (TLP:CLEAR). A run is started by an operator with <code>az containerapp exec</code> and logged in
+  <p class="tech"><code>refresh.py</code> downloads the CISA Known Exploited Vulnerabilities JSON catalog,
+  the Microsoft Security Response Center CVRF v3 documents for this month and last (CVEs Microsoft itself
+  issued), Cisco's CSAF advisories, Fortinet's PSIRT feed, Palo Alto Networks' advisory JSON and MS-ISAC's
+  public advisories (CVE numbers and government risk ratings read from each advisory page), and upserts
+  them into <code>dbo.advisories</code> through a staging table, one row per source and CVE. For a few
+  kept CVEs that no source scores, it looks up the score at NIST NVD (keyless, rate-limited). All sources
+  are public web pages or feeds that need no account or key; nothing restricted to members is read. A vendor feed
+  that fails or returns nothing is recorded and flagged below; the run carries on. A run is started by an operator with <code>az containerapp exec</code> and logged in
   <code>dbo.refresh_runs</code>; nothing on this page can trigger a download or a model call.</p>
   <p class="{feeds_class}">{escape(feeds_message)}</p>
   {summary_table}

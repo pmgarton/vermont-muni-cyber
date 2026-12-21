@@ -11,7 +11,7 @@ import os
 import re
 import time
 
-PROMPT_VERSION = "cards-v3 (2026-12-17)"
+PROMPT_VERSION = "cards-v4 (2026-12-20)"
 FOUNDRY_BASE_URL = os.getenv("FOUNDRY_BASE_URL", "")
 MODEL_DEPLOYMENT = os.getenv("MODEL_DEPLOYMENT", "")
 FOUNDRY_TOKEN_SCOPE = "https://ai.azure.com/.default"
@@ -21,11 +21,15 @@ MAX_MEMBERS_IN_PROMPT = 12
 RULE_TEXT = (
     "Keep rule: the item matches the town profile AND (it is in the CISA Known "
     "Exploited Vulnerabilities catalog OR Microsoft reports it exploited OR "
-    "Microsoft rates it Critical). Items published before the lookback window "
+    "Microsoft rates it Critical OR Cisco, Fortinet or Palo Alto Networks rates it "
+    "Critical or High or reports it exploited OR MS-ISAC rates the risk to small "
+    "government entities High). NIST NVD scores are used only for ranking. "
+    "Items published before the lookback window "
     "are not considered. Items Microsoft marks 'Customer Action Required: No' "
     "are set aside unless they are in the CISA catalog. Microsoft's monthly "
-    "fixes for everyday products are combined into one card per release. "
-    "Cards are ranked: known ransomware use or Microsoft-confirmed exploitation "
+    "fixes for everyday products are combined into one card, newest release only; "
+    "a vendor or MS-ISAC advisory covering several CVEs is one card. "
+    "Cards are ranked: known ransomware use or exploitation confirmed by Microsoft or the vendor "
     "first, then other items in the CISA catalog, then the rest; within each "
     "group newest first, then highest severity score; the top cards up to the "
     "limit are kept. The urgency label follows the same three groups."
@@ -33,7 +37,7 @@ RULE_TEXT = (
 
 SYSTEM_PROMPT = """You write short security notices for small Vermont town offices.
 
-You will be given SOURCE text taken from public advisories (the CISA Known Exploited Vulnerabilities catalog and Microsoft security updates). Rewrite it as one notice with two layers:
+You will be given SOURCE text taken from public advisories (the CISA Known Exploited Vulnerabilities catalog, Microsoft security updates, vendor security advisories from Cisco, Fortinet and Palo Alto Networks, MS-ISAC advisories, and severity scores from the NIST National Vulnerability Database). Rewrite it as one notice with two layers:
 - a plain layer for town staff such as a town clerk, who are not technical;
 - a technical layer for the town's IT vendor.
 
@@ -49,7 +53,9 @@ Rules you must follow:
 7. Write the headline in sentence case: capitalise only the first word and proper names.
 8. When the SOURCE is Microsoft's monthly security updates combined into one notice, write about the release as a whole. Use the counts exactly as the SOURCE gives them; for example, do not call all the fixes Critical unless the Critical count equals the total. In the technical layer give the counts and the product families, and name at most three CVE identifiers, choosing those known to be exploited first. Do not list every fix.
 9. If the SOURCE contains an "Older flaw:" line, say plainly in the plain layer that this is an older flaw, first catalogued in that year, that has only recently been added to the federal list of flaws used in attacks. Do not write as if the flaw were newly discovered.
-10. Be brief. The whole reply must stay well under 600 words.
+10. When the SOURCE is one vendor or MS-ISAC advisory covering several vulnerabilities, write about the advisory as a whole and name at most three CVE identifiers in the technical layer.
+11. Say a flaw is being used in attacks only if the SOURCE says so (CISA catalog, Microsoft, or the vendor reports it exploited). A severity rating alone does not mean attacks are happening.
+12. Be brief. The whole reply must stay well under 600 words.
 
 Reply with one JSON object and nothing else, with exactly these keys:
 {
@@ -78,8 +84,10 @@ def _age_line(cve_id, kev_date):
 
 
 def _member_block(member):
+    identifier = (f"CVE: {member['cve_id']}" if member["cve_id"].startswith("CVE-")
+                  else f"Advisory number (the advisory gives no CVE): {member['cve_id']}")
     lines = [
-        f"CVE: {member['cve_id']}",
+        identifier,
         f"Vendor: {member['vendor']}",
         f"Product: {member['product']}",
         f"Title: {member['title']}",
@@ -97,6 +105,30 @@ def _member_block(member):
         age_line = _age_line(member["cve_id"], member["kev_date"])
         if age_line:
             lines.append(age_line)
+    if member.get("vendor_sources"):
+        vendor_name = member.get("vendor_name") or member["vendor"]
+        lines.append(f"{vendor_name} security advisory: {member.get('advisory_id', '')} "
+                     f"(published {member.get('vendor_date', '')})")
+        if member.get("vendor_title") and member["vendor_title"] != member["title"]:
+            lines.append(f"{vendor_name} advisory title: {member['vendor_title']}")
+        if member.get("vendor_severity"):
+            lines.append(f"{vendor_name} severity rating: {member['vendor_severity']}")
+        if member.get("vendor_score"):
+            lines.append(f"{vendor_name} CVSS base score: {member['vendor_score']}")
+        lines.append(f"{vendor_name} reports exploited: {'yes' if member.get('vendor_exploited') else 'no'}")
+        if member.get("vendor_description"):
+            lines.append(f"{vendor_name} description: {member['vendor_description'][:1500]}")
+        if member.get("vendor_action"):
+            lines.append(f"{vendor_name} solution: {member['vendor_action'][:800]}")
+    if member.get("msisac"):
+        info = member["msisac"]
+        lines.append(f"MS-ISAC advisory: {info['title']} ({info['id']}, published {info['date']})")
+        if info.get("risk_note"):
+            lines.append(info["risk_note"])
+        if info.get("summary") and not member.get("vendor_description"):
+            lines.append(f"MS-ISAC summary: {info['summary'][:1200]}")
+    if member.get("nvd_score") and not member.get("vendor_score") and "msrc" not in member["sources"]:
+        lines.append(f"NIST NVD CVSS base score: {member['nvd_score']} ({member.get('nvd_severity', '')})")
     if "msrc" in member["sources"]:
         lines.append(f"Microsoft release: {member['ms_release']} (published {member['ms_date']})")
         if member["severity"]:
@@ -119,6 +151,25 @@ def build_source_text(card):
             f"Town profile category it matched: {member['profile_item_name']}\n"
             + _member_block(member)
         )
+
+    if card["kind"] == "advisory":
+        first = members[0]
+        info = first.get("msisac") or {}
+        source_name = (first.get("vendor_name") or "MS-ISAC") if first.get("vendor_sources") else "MS-ISAC"
+        advisory_id = first.get("advisory_id") or info.get("id", "")
+        shown = members[:MAX_MEMBERS_IN_PROMPT]
+        parts = [
+            f"Type of notice: one {source_name} advisory covering {len(members)} "
+            f"{'vulnerability' if len(members) == 1 else 'vulnerabilities'} that passed the keep rule.",
+            f"Advisory: {advisory_id}",
+            f"Town profile category it matched: {first['profile_item_name']}",
+            f"Of these, known to be exploited: {sum(1 for m in members if m['in_kev'] or m['vendor_exploited'])}",
+            "",
+            f"Details of {len(shown)} of them (known exploited first, then highest score):",
+        ]
+        for member in shown:
+            parts.extend(["", _member_block(member)])
+        return "\n".join(parts)
 
     release = members[0]["ms_release"]
     exploited = [m for m in members if m["in_kev"] or m["ms_exploited"]]
@@ -161,15 +212,15 @@ def source_hash(source_text):
 def urgency_label(card):
     """Set by rule, not by the model.
 
-    Act now:          known ransomware use, or Microsoft confirms exploitation.
+    Act now:          known ransomware use, or Microsoft or the vendor confirms exploitation.
     Check this week:  in the CISA Known Exploited Vulnerabilities catalog.
-    Otherwise:        routine, with the month's updates.
+    Otherwise:        rated serious, no attacks reported; plan the update.
     """
     if card["tier"] == 2:
         return "Act now: attackers are already using this"
     if card["tier"] == 1:
         return "Check this week: this flaw has been used in attacks"
-    return "Install with this month's updates"
+    return "Plan this update: rated serious, no attacks reported"
 
 
 def card_links(card):

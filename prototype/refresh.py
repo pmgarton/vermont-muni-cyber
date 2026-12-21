@@ -1,5 +1,9 @@
 """Pull the public feeds and save them to Azure SQL Database.
 
+Feeds: CISA KEV and Microsoft (required), then Cisco, Fortinet, Palo Alto
+Networks and MS-ISAC (each optional: a failure is recorded and the run goes
+on), then NIST NVD scores for a few CVEs no other source scores.
+
 Run inside the Azure container app, so it signs in to the database with the
 app's managed identity:
 
@@ -10,9 +14,12 @@ Each run is recorded in dbo.refresh_runs (who started it, when, how many
 advisories each source returned, and whether it succeeded).
 """
 import argparse
+import json
 import os
 import sys
+import time
 import traceback
+from datetime import date, timedelta
 
 try:
     from dotenv import load_dotenv
@@ -24,9 +31,22 @@ except ImportError:
 import cards
 import feeds
 import screening
+import vendor_feeds
 
 CONNECTION_STRING = os.getenv("AZURE_SQL_CONNECTIONSTRING", "")
 BATCH_SIZE = 200
+CONNECT_ATTEMPTS = 6        # the serverless database can take a minute to wake
+CONNECT_WAIT_SECONDS = 20
+NVD_LOOKUPS_PER_RUN = 20    # NVD's keyless limit makes each lookup take about 6.5 seconds
+
+# Vendor and partner feeds. A failure in one of these is recorded and the run
+# carries on; the CISA and Microsoft feeds are required.
+VENDOR_LOADERS = [
+    ("cisco", "Cisco PSIRT", vendor_feeds.load_cisco),
+    ("fortinet", "Fortinet PSIRT", vendor_feeds.load_fortinet),
+    ("paloalto", "Palo Alto Networks", vendor_feeds.load_paloalto),
+    ("msisac", "MS-ISAC advisories", vendor_feeds.load_msisac),
+]
 
 # Text columns are cut to the width of their database column.
 _LIMITS = {
@@ -197,19 +217,7 @@ def screen_and_save(cursor, run_id):
     """Read every stored advisory, apply the town profile and the keep rule,
     and save what was considered. Returns (note, kept_cards, profile_version)."""
     profile = screening.load_profile()
-    cursor.execute(_SELECT_ADVISORIES)
-    records = []
-    for row in cursor.fetchall():
-        record = {}
-        for key, value in zip(_ADVISORY_KEYS, row):
-            if value is None:
-                record[key] = ""
-            elif key == "exploited":
-                record[key] = "1" if value else "0"
-            else:
-                record[key] = str(value)
-        records.append(record)
-
+    records = read_stored(cursor)
     results, kept_cards, counts = screening.screen(records, profile)
     rows = [
         (
@@ -273,14 +281,79 @@ def _row(record):
     return tuple(values)
 
 
+def connect_with_retry():
+    """Connect, waiting for the serverless database to wake if it is paused."""
+    from mssql_python import connect
+
+    for attempt in range(1, CONNECT_ATTEMPTS + 1):
+        try:
+            return connect(CONNECTION_STRING)
+        except Exception as error:
+            if attempt == CONNECT_ATTEMPTS:
+                raise
+            print(f"  Database not reachable yet ({type(error).__name__}); "
+                  f"waiting {CONNECT_WAIT_SECONDS} s (attempt {attempt} of {CONNECT_ATTEMPTS})...")
+            time.sleep(CONNECT_WAIT_SECONDS)
+
+
+def save_records(cursor, run_id, records):
+    """Upsert records into dbo.advisories through the staging table.
+    One row per source and CVE (the last one wins). Returns rows added."""
+    unique = {}
+    for record in records:
+        unique[(record["source"], record["cve_id"][:30])] = record
+    rows = [_row(record) for record in unique.values()]
+    cursor.execute("DELETE FROM dbo.advisories_staging")
+    for start in range(0, len(rows), BATCH_SIZE):
+        cursor.executemany(_INSERT_STAGING, rows[start:start + BATCH_SIZE])
+    cursor.execute("SELECT COUNT(*) FROM dbo.advisories")
+    before = cursor.fetchone()[0]
+    cursor.execute(_UPDATE_EXISTING, (run_id,))
+    cursor.execute(_INSERT_NEW, (run_id, run_id))
+    cursor.execute("SELECT COUNT(*) FROM dbo.advisories")
+    after = cursor.fetchone()[0]
+    cursor.execute("DELETE FROM dbo.advisories_staging")
+    return after - before
+
+
+def read_stored(cursor):
+    cursor.execute(_SELECT_ADVISORIES)
+    records = []
+    for row in cursor.fetchall():
+        record = {}
+        for key, value in zip(_ADVISORY_KEYS, row):
+            if value is None:
+                record[key] = ""
+            elif key == "exploited":
+                record[key] = "1" if value else "0"
+            else:
+                record[key] = str(value)
+        records.append(record)
+    return records
+
+
+def nvd_candidates(records, profile):
+    """CVEs that will be screened in, have no score from any source, and have
+    not been looked up before: the ones an NVD score would help rank."""
+    cutoff = (date.today() - timedelta(days=int(profile["lookback_days"]))).isoformat()
+    looked_up = {r["cve_id"] for r in records if r["source"] == "nvd"}
+    wanted = []
+    for item in screening.merge_by_cve(records):
+        if (item["newest_date"] < cutoff or item["cvss_base"] or item["cve_id"] in looked_up
+                or not item["cve_id"].startswith("CVE-")):
+            continue
+        if screening.match_profile(item, profile) and screening.rule_reasons(item):
+            wanted.append((item["newest_date"], item["cve_id"]))
+    wanted.sort(reverse=True)
+    return [cve for _, cve in wanted[:NVD_LOOKUPS_PER_RUN]]
+
+
 def run(started_by, screen_only=False, with_cards=True):
     if not CONNECTION_STRING:
         print("No database connection is configured (AZURE_SQL_CONNECTIONSTRING).")
         return 1
 
-    from mssql_python import connect
-
-    conn = connect(CONNECTION_STRING)
+    conn = connect_with_retry()
     conn.setautocommit(True)
     cursor = conn.cursor()
 
@@ -311,29 +384,65 @@ def run(started_by, screen_only=False, with_cards=True):
         msrc, releases = feeds.load_msrc()
         print(f"  {len(msrc)} Microsoft-issued entries from {', '.join(releases) or 'no release'}.")
 
-        rows = [_row(record) for record in kev + msrc]
+        profile = screening.load_profile()
+        cutoff = (date.today() - timedelta(days=int(profile["lookback_days"]))).isoformat()
+        health = {
+            "cisa_kev": {"name": "CISA Known Exploited Vulnerabilities", "count": len(kev), "ok": True, "note": ""},
+            "msrc": {"name": "Microsoft security updates", "count": len(msrc), "ok": True,
+                     "note": ", ".join(releases) or "no release found"},
+        }
+        vendor_records = []
+        for source, name, loader in VENDOR_LOADERS:
+            print(f"Downloading {name}...")
+            try:
+                found, detail = loader(cutoff)
+                vendor_records.extend(found)
+                health[source] = {"name": name, "count": len(found), "ok": len(found) > 0, "note": detail}
+                print(f"  {len(found)} records ({detail}).")
+            except Exception as error:
+                health[source] = {"name": name, "count": 0, "ok": False,
+                                  "note": f"failed: {type(error).__name__}: {str(error)[:200]}"}
+                print(f"  FAILED: {type(error).__name__}: {error}")
 
         print("Saving to the database...")
-        cursor.execute("DELETE FROM dbo.advisories_staging")
-        for start in range(0, len(rows), BATCH_SIZE):
-            cursor.executemany(_INSERT_STAGING, rows[start:start + BATCH_SIZE])
-
-        cursor.execute("SELECT COUNT(*) FROM dbo.advisories")
-        before = cursor.fetchone()[0]
-        cursor.execute(_UPDATE_EXISTING, (run_id,))
-        cursor.execute(_INSERT_NEW, (run_id, run_id))
+        added = save_records(cursor, run_id, kev + msrc + vendor_records)
         cursor.execute("SELECT COUNT(*) FROM dbo.advisories")
         after = cursor.fetchone()[0]
-        cursor.execute("DELETE FROM dbo.advisories_staging")
 
-        note = f"MSRC releases: {', '.join(releases) or 'none found'}."
+        candidates = nvd_candidates(read_stored(cursor), profile)
+        if candidates:
+            print(f"Looking up {len(candidates)} severity scores at NIST NVD "
+                  f"(about {round(len(candidates) * vendor_feeds.NVD_PAUSE_SECONDS)} s)...")
+            try:
+                nvd_records, detail = vendor_feeds.load_nvd_scores(candidates)
+                added += save_records(cursor, run_id, nvd_records)
+                health["nvd"] = {"name": "NIST NVD scores", "count": len(nvd_records),
+                                 "ok": len(nvd_records) > 0 or not candidates, "note": detail}
+                print(f"  {detail}.")
+            except Exception as error:
+                health["nvd"] = {"name": "NIST NVD scores", "count": 0, "ok": False,
+                                 "note": f"failed: {type(error).__name__}"}
+                print(f"  FAILED: {type(error).__name__}: {error}")
+        else:
+            health["nvd"] = {"name": "NIST NVD scores", "count": 0, "ok": True,
+                             "note": "no new lookups needed"}
+
+        problems = [h["name"] for h in health.values() if not h["ok"]]
+        note = (f"MSRC releases: {', '.join(releases) or 'none found'}. "
+                f"Feed problems: {', '.join(problems) if problems else 'none'}.")
         cursor.execute(
             "UPDATE dbo.refresh_runs SET finished_at = SYSUTCDATETIME(), "
             "status = 'ok', kev_count = ?, msrc_count = ?, new_count = ?, note = ? "
             "WHERE id = ?",
-            (len(kev), len(msrc), after - before, note, run_id),
+            (len(kev), len(msrc), added, note, run_id),
         )
-        print(f"  {after - before} new, {after} advisories in total.")
+        try:
+            cursor.execute("UPDATE dbo.refresh_runs SET feed_counts = ? WHERE id = ?",
+                           (json.dumps(health)[:4000], run_id))
+        except Exception:
+            print("  (feed_counts column missing: run sql/005_vendor_feeds.sql)")
+        print(f"  {added} new, {after} advisories in total. Feed problems: "
+              f"{', '.join(problems) if problems else 'none'}.")
 
         # Mark the run complete before the cards: the feeds are saved even
         # if a later step fails.

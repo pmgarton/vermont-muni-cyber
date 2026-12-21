@@ -9,6 +9,11 @@ The keep rule (agreed 2026-11):
          OR Microsoft reports it as exploited
          OR Microsoft rates it Critical).
 
+Vendor advisories (2026-12-20): Cisco, Fortinet and Palo Alto Networks items
+are also kept when the vendor rates them Critical or High or says they are
+exploited; MS-ISAC items when MS-ISAC rates the risk to small government
+entities High. NIST NVD scores are used only for ranking.
+
 Practical additions (2026-12-04):
     - only items published in the last `lookback_days` days are considered;
     - items Microsoft marks "Customer Action Required: No" (fixed on
@@ -30,6 +35,10 @@ from datetime import date, timedelta
 
 PROFILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "town_profile.json")
 
+VENDOR_SOURCES = ("cisco", "fortinet", "paloalto")
+VENDOR_NAMES = {"cisco": "Cisco", "fortinet": "Fortinet", "paloalto": "Palo Alto Networks"}
+_SEVERITY_RANK = {"Critical": 4, "High": 3, "Medium": 2, "Low": 1}
+
 
 def load_profile(path=PROFILE_PATH):
     with open(path, encoding="utf-8") as handle:
@@ -50,6 +59,9 @@ def merge_by_cve(records):
     date_published, cvss_base, source_url, ...). Values may be text.
     """
     items = {}
+    records_by_cve = {}
+    for record in records:
+        records_by_cve.setdefault(record["cve_id"], []).append(record)
     for record in records:
         cve = record["cve_id"]
         item = items.setdefault(cve, {
@@ -59,6 +71,11 @@ def merge_by_cve(records):
             "kev_date": "", "ms_date": "", "kev_due_date": "",
             "ransomware_use": "", "required_action": "", "links": [],
             "customer_action": "", "ms_release": "", "reference_notes": "",
+            "vendor_sources": [], "vendor_severity": "", "vendor_score": "",
+            "vendor_exploited": False, "vendor_date": "", "vendor_description": "",
+            "vendor_title": "", "vendor_name": "", "advisory_id": "",
+            "vendor_action": "", "msisac": None, "nvd_score": "", "nvd_severity": "",
+            "nvd_date": "",
         })
         source = record["source"]
         item["sources"].append(source)
@@ -89,8 +106,53 @@ def merge_by_cve(records):
             item["title"] = record.get("title") or item["title"]
             item["vendor"] = record.get("vendor") or item["vendor"]
             item["product"] = record.get("product") or item["product"]
+        elif source in VENDOR_SOURCES:
+            severity = record.get("severity") or ""
+            if _SEVERITY_RANK.get(severity, 0) >= _SEVERITY_RANK.get(item["vendor_severity"], 0):
+                item["vendor_severity"] = severity
+                item["vendor_score"] = str(record.get("cvss_base") or "")
+                item["vendor_name"] = record.get("vendor") or ""
+                item["vendor_title"] = record.get("title") or ""
+                item["vendor_description"] = record.get("description") or ""
+                item["vendor_action"] = record.get("required_action") or ""
+                item["advisory_id"] = record.get("source_release") or ""
+            item["vendor_sources"].append(source)
+            item["vendor_exploited"] = item["vendor_exploited"] or exploited
+            item["vendor_date"] = max(item["vendor_date"], str(record.get("date_published") or "")[:10])
+        elif source == "msisac":
+            notes = record.get("reference_notes") or ""
+            item["msisac"] = {
+                "id": record.get("source_release") or "",
+                "title": record.get("title") or "",
+                "date": str(record.get("date_published") or "")[:10],
+                "risk_small": record.get("severity") or "",
+                "risk_note": notes,
+                "summary": record.get("description") or "",
+                "vendor": record.get("vendor") or "",
+                "product": record.get("product") or "",
+            }
+        elif source == "nvd":
+            item["nvd_score"] = str(record.get("cvss_base") or "")
+            item["nvd_severity"] = record.get("severity") or ""
+            item["nvd_date"] = str(record.get("date_published") or "")[:10]
     for item in items.values():
-        item["newest_date"] = max(item["kev_date"], item["ms_date"])
+        # Wording: Microsoft first, then the vendor advisory, then CISA, then MS-ISAC.
+        if "msrc" not in item["sources"] and item["vendor_sources"]:
+            first = next(r for r in records_by_cve.get(item["cve_id"], [])
+                         if r["source"] in VENDOR_SOURCES)
+            item["title"] = first.get("title") or item["title"]
+            item["vendor"] = first.get("vendor") or item["vendor"]
+            item["product"] = first.get("product") or item["product"]
+        if item["msisac"]:
+            item["title"] = item["title"] or item["msisac"]["title"]
+            item["vendor"] = item["vendor"] or item["msisac"]["vendor"]
+            item["product"] = item["product"] or item["msisac"]["product"]
+        if not item["cvss_base"]:
+            item["cvss_base"] = item["vendor_score"] or item["nvd_score"]
+        msisac_date = item["msisac"]["date"] if item["msisac"] else ""
+        # NVD's date is when the CVE was published, not news of it, so it
+        # does not count toward the lookback window.
+        item["newest_date"] = max(item["kev_date"], item["ms_date"], item["vendor_date"], msisac_date)
     return list(items.values())
 
 
@@ -101,7 +163,8 @@ def match_profile(item, profile):
     text = f"{item.get('product') or ''} | {item.get('title') or ''}"
     # Exclusions also look at the descriptions, where details such as
     # "plugin for a web-hosting control panel" appear.
-    wider = " | ".join([text, item.get("kev_description") or "", item.get("ms_description") or ""])
+    wider = " | ".join([text, item.get("kev_description") or "", item.get("ms_description") or "",
+                        item.get("vendor_description") or ""])
     for entry in profile["items"]:
         if any(_has_term(term, wider) for term in entry.get("exclude", [])):
             continue
@@ -127,6 +190,12 @@ def rule_reasons(item):
         reasons.append("Microsoft reports exploited")
     if item["severity"] == "Critical":
         reasons.append("Microsoft rates Critical")
+    if item.get("vendor_exploited"):
+        reasons.append("vendor reports exploited")
+    if item.get("vendor_severity") in ("Critical", "High"):
+        reasons.append(f"vendor rates {item['vendor_severity']}")
+    if item.get("msisac") and item["msisac"]["risk_small"] == "High":
+        reasons.append("MS-ISAC rates High for small governments")
     return reasons
 
 
@@ -144,7 +213,7 @@ SUPERSEDED_NOTE = "superseded: a newer Microsoft monthly release is shown; its u
 def _card_sort(cards):
     """Most urgent tier first, then newest, then highest severity score.
 
-    Tier 2: known ransomware use, or Microsoft confirms exploitation.
+    Tier 2: known ransomware use, or Microsoft or the vendor confirms exploitation.
     Tier 1: in the CISA Known Exploited Vulnerabilities catalog.
     Tier 0: everything else that passed the keep rule.
     """
@@ -185,8 +254,12 @@ def build_cards(passed, profile):
             "msrc" in item["sources"] and item["ms_release"]
             and item["profile_item_id"] in monthly_ids
         )
+        advisory = item["advisory_id"] or (item["msisac"]["id"] if item["msisac"] else "")
         if monthly:
             key, kind = f"microsoft-{item['ms_release']}", "microsoft_monthly"
+        elif advisory and not item["in_kev"] and "msrc" not in item["sources"]:
+            # One vendor or MS-ISAC advisory often covers several CVEs; one card.
+            key, kind = advisory, "advisory"
         else:
             key, kind = item["cve_id"], "single"
         card = groups.setdefault(key, {"card_key": key, "kind": kind, "members": []})
@@ -197,9 +270,10 @@ def build_cards(passed, profile):
         members = card["members"]
         members.sort(key=lambda m: m["cve_id"])
         members.sort(key=lambda m: _score(m["cvss_base"]), reverse=True)
-        members.sort(key=lambda m: m["in_kev"] or m["ms_exploited"], reverse=True)
-        card["exploited"] = any(m["in_kev"] or m["ms_exploited"] for m in members)
-        if any(m["ransomware_use"] == "Known" or m["ms_exploited"] for m in members):
+        members.sort(key=lambda m: m["in_kev"] or m["ms_exploited"] or m["vendor_exploited"], reverse=True)
+        card["exploited"] = any(m["in_kev"] or m["ms_exploited"] or m["vendor_exploited"] for m in members)
+        if any(m["ransomware_use"] == "Known" or m["ms_exploited"] or m["vendor_exploited"]
+               for m in members):
             card["tier"] = 2
         elif card["exploited"]:
             card["tier"] = 1
