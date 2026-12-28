@@ -84,6 +84,16 @@ class Catalogue(unittest.TestCase):
             self.assertEqual(self.pairs(kev("CVE-2026-1", vendor, product)), set())
         self.assertTrue(all("website" in preset["categories"] for preset in CATALOGUE["presets"]))
 
+    def test_the_model_is_told_who_looks_after_a_website(self):
+        records = [kev("CVE-2026-1", "Drupal", "Core"), kev("CVE-2026-2", "Cisco", "Expressway Series")]
+        found = {b["members"][0]["cve_id"]: b for b in screen(records)[1]}
+        text = cards.build_source_text(found["CVE-2026-1"])
+        self.assertTrue(text.endswith("Who looks after this product: whoever runs the town website. Wherever your "
+                                      "instructions say the IT vendor, write this instead."))
+        self.assertNotIn("Who looks after", cards.build_source_text(found["CVE-2026-2"]))
+        for tags in ([("website", "drupal"), ("windows", "microsoft-windows")], [("gone", "x")], []):
+            self.assertEqual(screening.own_reader(tags, CATALOGUE), "")
+
 
 class Gaps(unittest.TestCase):
     """Flaws used in attacks that match no equipment are counted and, for ransomware, named."""

@@ -401,7 +401,7 @@ def screen_and_save(cursor, run_id):
         f"(and {counts['set_aside']} more would have, but Microsoft fixes them on its own side; they "
         f"are among the items under \"No action needed\"), "
         f"in {counts['cards_possible']} possible notices; {counts['cards']} selected for AI "
-        f"writing (budget {profile.get('ai_budget', 45)}); any without AI text are shown "
+        f"writing (budget {profile.get('ai_budget', 50)}); any without AI text are shown "
         f"with their original advisory titles."
     )
     note += gap_note(counts, 1000 - len(note))      # screening_note holds 1000 characters

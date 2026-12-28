@@ -17,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 from flask import Flask
 from markupsafe import escape
 
+import screening
+
 try:
     from dotenv import load_dotenv
 
@@ -583,11 +585,8 @@ def _wording(category):
 
 
 def _reader(tags):
-    """Who the technical part of a notice is for: the IT vendor, unless all the
-    equipment it concerns is looked after by the same other person."""
-    own = {c["id"]: c.get("who") for c in CATALOGUE.get("categories", [])}
-    people = {own.get(category_id) for category_id, _ in tags}
-    return (people.pop() if len(people) == 1 else None) or "your IT vendor"
+    """Who the technical part of a notice is for."""
+    return screening.own_reader(tags, CATALOGUE) or "your IT vendor"
 
 
 def _updated_html(started, now=None):
@@ -941,7 +940,7 @@ def how_it_works():
   refresh counts them and names those with known ransomware use.
   Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice marked
   "Act now", to other flaws used in attacks and dated inside the normal window, and to the most urgent notice for each kind of equipment and maker, up to a
-  budget of {CATALOGUE.get("ai_budget", 45)} per run. Notices are ranked: known ransomware use or exploitation confirmed
+  budget of {CATALOGUE.get("ai_budget", 50)} per run. Notices are ranked: known ransomware use or exploitation confirmed
   by Microsoft or the vendor first, then other items in the CISA catalog, then the rest; newest first, then
   highest severity score, within each group.</p>
   <p class="{screen_class}">{escape(screen_message)}</p>

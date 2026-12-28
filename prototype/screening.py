@@ -649,6 +649,14 @@ def build_cards(passed, profile):
     return cards
 
 
+def own_reader(tags, catalogue):
+    """Who looks after the equipment a card concerns, when the catalogue names
+    the same person for all of it ("who"); '' means the usual IT vendor."""
+    named = {category["id"]: category.get("who", "") for category in catalogue.get("categories", [])}
+    people = {named.get(category_id, "") for category_id, _ in tags}
+    return people.pop() if len(people) == 1 else ""
+
+
 def allocate_ai_budget(cards, budget, display_limit, recent_from=""):
     """Choose which cards get an AI-written notice, within the budget.
 
@@ -739,10 +747,11 @@ def screen(records, profile, today=None):
     for card in all_cards:
         card["older_fixes_left_out"] = (card["kind"] == "microsoft_monthly"
                                         and (card["family"], card["members"][0]["ms_release"]) in aged)
-    written = allocate_ai_budget(all_cards, int(profile.get("ai_budget", 45)),
+    written = allocate_ai_budget(all_cards, int(profile.get("ai_budget", 50)),
                                  int(profile.get("display_limit", 10)), cutoffs[0])
     for position, card in enumerate(all_cards, start=1):
         card["rank"] = position
+        card["who"] = own_reader(card["tags"], profile)
         for member in card["members"]:
             member["rank"] = position
             member["kept"] = card["in_ai_budget"]

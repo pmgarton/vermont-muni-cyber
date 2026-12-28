@@ -158,7 +158,17 @@ def _member_block(member):
 
 
 def build_source_text(card):
-    """The exact text given to the model about this card."""
+    """The exact text given to the model about this card. The last line is there
+    only for equipment that someone other than the IT vendor looks after, so
+    that the text, and the fingerprint, of every other card stays the same."""
+    text = _advisory_text(card)
+    if card.get("who"):
+        text += (f"\n\nWho looks after this product: {card['who']}. Wherever your instructions say the IT vendor, "
+                 "write this instead.")
+    return text
+
+
+def _advisory_text(card):
     members = card["members"]
     if card["kind"] == "single":
         member = members[0]
