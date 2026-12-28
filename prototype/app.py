@@ -820,8 +820,8 @@ def home():
   </nav>
   <section id="step-1">
     <h2>Assessment</h2>
-    <p>About 20 questions, 10 to 15 minutes. Pick the answer closest to how things are today. "I'm not sure" is
-    a useful answer: it becomes a question for your IT provider.</p>
+    <p>This should take 10 to 15 minutes. Pick the answer closest to how things are today. "I'm not sure" is a
+    useful answer: it becomes a question to ask whoever looks after your computers.</p>
     <noscript><p class="warn">The assessment needs JavaScript, because your answers stay in your browser.</p></noscript>
     <div id="assessment" hidden></div>
   </section>

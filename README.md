@@ -23,7 +23,7 @@ and nothing here should be relied on for security decisions.
 4. Asks a language model to write each kept item as a plain-language notice with a
    technical section for the town's IT vendor. Every model request is stored.
 5. Shows one page with three steps:
-   - **Assessment:** about 20 plain-language questions based on the State's 14
+   - **Assessment:** 19 plain-language questions, and one follow-up, based on the State's 14
      cybersecurity pillars.
    - **Your next steps:** a level from 0 to 3 for each pillar and up to five
      actions to take first, worked out by fixed rules in the browser.

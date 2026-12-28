@@ -128,9 +128,10 @@
     var c = cap(item.q.show_if.question);
     return typeof c === "number" && c >= item.q.show_if.min;
   }
+  // Follow-up questions are left out, so that the total is the same for every town.
   function counted() {
     var all = [];
-    stages.forEach(function (s) { s.items.forEach(function (i) { if (shown(i)) { all.push(i.q.id); } }); });
+    stages.forEach(function (s) { s.items.forEach(function (i) { if (!i.extra) { all.push(i.q.id); } }); });
     return { total: all.length, done: all.filter(function (id) { return answers[id] !== undefined; }).length };
   }
 
@@ -161,7 +162,7 @@
   function say(text) { note.textContent = text; note.hidden = !text; }
   function showProgress() {
     var c = counted();
-    progress.textContent = "Part " + (stage + 1) + " of " + stages.length + ". " + c.done + " of " + c.total + " questions answered.";
+    progress.textContent = "Part " + (stage + 1) + " of " + stages.length + ": " + stages[stage].phase.name + ". " + c.done + " of " + c.total + " questions answered.";
     bar.setAttribute("max", String(c.total)); bar.setAttribute("value", String(c.done));
   }
   function drawQuestion(item) {

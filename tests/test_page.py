@@ -209,6 +209,18 @@ class Page(unittest.TestCase):
         self.assertEqual(set(kinds) - set(app.PILLARS["category_pillars"]), set())
         self.assertLessEqual(set(app.PILLARS["category_pillars"].values()), pillars)
 
+    def test_number_of_questions(self):
+        main = len(app.PILLARS["about"]) + sum(len(p["questions"]) for p in app.PILLARS["pillars"])
+        extra = sum(1 for p in app.PILLARS["pillars"] if p.get("extra"))
+        self.assertEqual((main, extra), (19, 1))
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as handle:
+            self.assertIn(f"{main} plain-language questions, and one follow-up,", handle.read())
+        with mock.patch.object(app, "CONNECTION_STRING", ""):
+            html = app.app.test_client().get("/").get_data(as_text=True)
+        step = html.split('<section id="step-1">')[1].split("</section>")[0]
+        self.assertNotRegex(step, r"\d+ questions")
+        self.assertIn("whoever looks after your computers", step)
+
     def test_questions(self):
         phrases = {(c["id"], m["id"]): app._ask_phrase(c, m) for c in catalogue()["categories"] for m in c["makers"]}
         self.assertEqual(phrases["identity", "cisco-duo"], "Cisco Duo or another Cisco sign-in tool")
