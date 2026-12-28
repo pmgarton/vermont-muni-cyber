@@ -2,11 +2,14 @@
 import json
 import os
 import re
+import sqlite3
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from tests.helpers import ROOT
+from tests.helpers import ROOT, kev, msrc
+import refresh
+import screening
 import vendor_feeds
 
 try:
@@ -18,6 +21,75 @@ except ImportError:
 def catalogue():
     with open(os.path.join(ROOT, "prototype", "device_catalogue.json"), encoding="utf-8") as handle:
         return json.load(handle)
+
+
+@unittest.skipIf(app is None, "Flask is not installed")
+class NoActionList(unittest.TestCase):
+    """The "No action needed" list, with its real queries run on SQLite."""
+
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.execute("ATTACH ':memory:' AS dbo")
+        self.db.execute("CREATE TABLE dbo.refresh_runs (id, status, kept_count)")
+        self.db.execute("CREATE TABLE dbo.advisories (source, cve_id, title, product, severity, date_published, "
+                        "source_url, customer_action)")
+        columns = re.search(r"\((.*?)\) VALUES", refresh._INSERT_RESULT).group(1)
+        self.db.execute(f"CREATE TABLE dbo.screening_results ({columns})")
+        self.insert = f"INSERT INTO dbo.screening_results ({columns}) VALUES ({', '.join('?' * 20)})"
+
+    def store(self, *records):
+        self.db.execute("DELETE FROM dbo.advisories")
+        self.db.executemany("INSERT INTO dbo.advisories VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+            (r["source"], r["cve_id"], r["title"], r["product"], r["severity"], r["date_published"],
+             "https://msrc.microsoft.com/update-guide/vulnerability/" + r["cve_id"], r["customer_action"])
+            for r in records])
+
+    def finish(self, run_id, *records):
+        self.store(*records)
+        self.db.executemany(self.insert, refresh.no_action_rows(records, run_id))
+        self.db.execute("INSERT INTO dbo.refresh_runs VALUES (?, 'ok', 1)", (run_id,))
+
+    def listed(self, run_id):
+        class Cursor:
+            def __init__(self, db):
+                self.cursor = db.cursor()
+
+            def execute(self, statement, values):
+                self.cursor.execute(statement.replace("' + a.cve_id", "' || a.cve_id"), values)
+
+            def fetchall(self):
+                return self.cursor.fetchall()
+        module = mock.Mock(connect=lambda text: mock.Mock(cursor=lambda: Cursor(self.db)))
+        with mock.patch.dict("sys.modules", mssql_python=module), mock.patch.object(app, "CONNECTION_STRING", "x"):
+            ok, rows = app.read_ms_handled(("run", run_id))
+        self.assertTrue(ok)
+        return rows
+
+    def test_a_later_refresh_does_not_change_the_published_list(self):
+        first = msrc("CVE-2026-1", "Entra flaw", "Entra ID", customer_action="No")
+        self.finish(17, first, msrc("CVE-2026-2", "Word flaw"))
+        before = self.listed(17)
+        self.assertEqual([row[1] for row in before], ["CVE-2026-1"])
+        self.store(dict(first, title="Changed"), msrc("CVE-2026-3", "New", customer_action="No"))
+        self.assertEqual(self.listed(17), before)
+
+    def test_a_run_without_its_own_copy_uses_the_stored_advisories(self):
+        self.store(msrc("CVE-2026-1", "Entra flaw", customer_action="No"))
+        self.assertEqual([row[1] for row in self.listed(16)], ["CVE-2026-1"])
+
+    def test_both_ways_give_the_same_rows(self):
+        self.finish(17, *(msrc(f"CVE-2026-{n}", "Flaw", severity=severity, customer_action="No")
+                          for n, severity in enumerate(("Important", "Critical", "Low", "Critical"))))
+        aside = [17, "CVE-2026-2"] + [""] * 17 + [screening.SERVICE_SIDE_NOTE]
+        self.db.execute(self.insert, aside)
+        kept = self.listed(17)
+        self.assertEqual([(row[1][-1], row[6]) for row in kept], [("2", 1), ("1", 0), ("3", 0), ("0", 0)])
+        self.db.execute("DELETE FROM dbo.screening_results WHERE note LIKE 'no action%'")
+        self.assertEqual(self.listed(17), kept)
+
+    def test_a_flaw_in_the_cisa_catalog_is_not_listed(self):
+        self.assertEqual(refresh.no_action_rows([msrc("CVE-2026-1", "x", customer_action="No"), kev("CVE-2026-1")], 17), [])
 
 
 @unittest.skipIf(app is None, "Flask is not installed")

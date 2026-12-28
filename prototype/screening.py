@@ -373,6 +373,8 @@ def _score(value):
 
 
 SERVICE_SIDE_NOTE = "set aside: Microsoft says no customer action is required"
+# Marks the rows that keep a run's own copy of the page's "No action needed" list.
+NO_ACTION_NOTE = "no action needed: Microsoft says no customer action is required"
 SUPERSEDED_NOTE = ("superseded: a newer Microsoft monthly release covering the same products is shown; "
                    "updates within this family are normally cumulative")
 

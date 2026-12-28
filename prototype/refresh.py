@@ -317,6 +317,22 @@ def load_older_msrc(since, known):
     return records, found, failed
 
 
+def no_action_rows(records, run_id):
+    """This run's copy of the "No action needed" list: Microsoft items marked
+    'Customer Action Required: No', matched or not. Kept with the run, so that
+    the page's list agrees with its bulletins while a later refresh changes
+    dbo.advisories. Items in the CISA catalog are left out: they are bulletins."""
+    in_kev = {r["cve_id"] for r in records if r["source"] == feeds.SOURCE_KEV}
+    return [
+        (run_id, r["cve_id"][:30], (r["title"] or "")[:500], (r["vendor"] or "")[:200],
+         (r["product"] or "")[:300], r["source"], 0, 1 if r["exploited"] == "1" else 0,
+         (r["severity"] or "")[:20], r["cvss_base"] or "", r["date_published"] or "",
+         "", "", "", 0, "", 0, 0, "", screening.NO_ACTION_NOTE)
+        for r in records
+        if r["source"] == feeds.SOURCE_MSRC and r["customer_action"] == "No" and r["cve_id"] not in in_kev
+    ]
+
+
 def screen_and_save(cursor, run_id):
     """Read every stored advisory, apply the device catalogue and the keep rule,
     and save what was considered. Returns (note, kept_cards, profile_version)."""
@@ -338,7 +354,7 @@ def screen_and_save(cursor, run_id):
             r["card_key"][:60], r["note"][:300],
         )
         for r in results
-    ]
+    ] + no_action_rows(records, run_id)
     for start in range(0, len(rows), BATCH_SIZE):
         cursor.executemany(_INSERT_RESULT, rows[start:start + BATCH_SIZE])
 

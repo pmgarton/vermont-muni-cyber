@@ -407,30 +407,47 @@ def read_cards(state):
         return False, "The notices could not be read.", [], {}
 
 
+_HANDLED_ORDER = "ORDER BY 7 DESC, CASE a.severity WHEN 'Critical' THEN 0 WHEN 'Important' THEN 1 ELSE 2 END, "
+# The list as it was when the published run was made.
+_HANDLED_OF_RUN = (
+    "SELECT a.newest_date, a.cve_id, a.product, a.title, a.severity, "
+    "'https://msrc.microsoft.com/update-guide/vulnerability/' + a.cve_id, "
+    "CASE WHEN EXISTS (SELECT 1 FROM dbo.screening_results AS r WHERE r.run_id = a.run_id "
+    "AND r.cve_id = a.cve_id AND r.note LIKE 'set aside%') THEN 1 ELSE 0 END "
+    "FROM dbo.screening_results AS a WHERE a.run_id = ? AND a.note LIKE 'no action needed%' "
+    + _HANDLED_ORDER + "a.newest_date DESC, a.cve_id")
+# Runs up to 16 did not keep a copy: read the stored advisories as they are now.
+_HANDLED_NOW = (
+    "SELECT a.date_published, a.cve_id, a.product, a.title, a.severity, "
+    "a.source_url, CASE WHEN EXISTS (SELECT 1 FROM dbo.screening_results AS r "
+    "WHERE r.cve_id = a.cve_id AND r.note LIKE 'set aside%' AND r.run_id = "
+    "COALESCE(?, (SELECT MAX(id) FROM dbo.refresh_runs WHERE status = 'ok' AND kept_count IS NOT NULL))) "
+    "THEN 1 ELSE 0 END "
+    "FROM dbo.advisories AS a WHERE a.source = 'msrc' AND a.customer_action = 'No' "
+    + _HANDLED_ORDER + "a.date_published DESC, a.cve_id")
+
+
 def read_ms_handled(state=("legacy", None)):
     """Return (ok, rows) of Microsoft items marked 'Customer Action Required:
-    No' in the releases read. Each row ends with True when the item matched
-    the device catalogue and would otherwise have been shown. Never raises."""
+    No', from the published run's own copy when it has one. Each row ends with
+    True when the item matched the device catalogue and would otherwise have
+    been shown. Never raises."""
     if not CONNECTION_STRING:
         return False, []
+    run_id = state[1] if state[0] == "run" else None
     try:
         from mssql_python import connect
 
         conn = connect(CONNECTION_STRING)
         try:
             cursor = conn.cursor()
-            cursor.execute(
-                "SELECT a.date_published, a.cve_id, a.product, a.title, a.severity, "
-                "a.source_url, CASE WHEN EXISTS (SELECT 1 FROM dbo.screening_results AS r "
-                "WHERE r.cve_id = a.cve_id AND r.note LIKE 'set aside%' AND r.run_id = "
-                "COALESCE(?, (SELECT MAX(id) FROM dbo.refresh_runs WHERE status = 'ok' AND kept_count IS NOT NULL))) "
-                "THEN 1 ELSE 0 END "
-                "FROM dbo.advisories AS a WHERE a.source = 'msrc' AND a.customer_action = 'No' "
-                "ORDER BY 7 DESC, CASE a.severity WHEN 'Critical' THEN 0 WHEN 'Important' THEN 1 ELSE 2 END, "
-                "a.date_published DESC, a.cve_id",
-                (state[1] if state[0] == "run" else None,),
-            )
-            rows = [tuple(row) for row in cursor.fetchall()]
+            rows = []
+            if run_id is not None:
+                cursor.execute(_HANDLED_OF_RUN, (run_id,))
+                rows = [tuple(row) for row in cursor.fetchall()]
+            if not rows:
+                cursor.execute(_HANDLED_NOW, (run_id,))
+                rows = [tuple(row) for row in cursor.fetchall()]
         finally:
             conn.close()
         return True, rows
@@ -865,9 +882,9 @@ def how_it_works():
   recorded for the latest complete run. A notice without AI text shows its original advisory title. Every
   possible notice is sent with the page, tagged with the kinds of equipment and makers it concerns, and the
   equipment panel filters them in your browser: your choices are never sent to the server.</p>
-  <p class="tech">The "No action needed" list is read straight from <code>dbo.advisories</code>: every
-  Microsoft-issued CVE whose CVRF record carries "Customer Action Required: No". The screening sets these
-  aside unless the CVE is also in the CISA catalog.</p>
+  <p class="tech">The "No action needed" list holds every Microsoft-issued CVE whose CVRF record carries
+  "Customer Action Required: No" and that is not in the CISA catalog. Each refresh keeps its own copy in
+  <code>dbo.screening_results</code>, so the list agrees with the bulletins shown.</p>
   <h2>How these were chosen</h2>
   <p class="tech">Deterministic Python, no model involved (<code>screening.py</code>). Rows from all sources
   are merged on CVE ID, matched to <code>device_catalogue.json</code> (every category-and-maker pair an advisory names, by maker and whole-word product terms),
