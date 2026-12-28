@@ -228,8 +228,12 @@
   actions.appendChild(rememberLabel);
   actions.appendChild(forgetButton);
   panel.appendChild(actions);
-  var said = el("p", { "class": "note", role: "status", hidden: "hidden" });    // about remembering, seen in both views
-  panel.appendChild(said);
+  // About remembering, seen in both views. The status area is always there, so
+  // that screen readers announce a message when it appears inside.
+  var said = el("p", { "class": "note", hidden: "hidden" });
+  var saidBox = el("div", { role: "status" });
+  saidBox.appendChild(said);
+  panel.appendChild(saidBox);
   function say(text) { said.textContent = text; said.hidden = !text; }
   panel.appendChild(el("p", { "class": "small" }, "Your choices stay in this browser. They are never sent to the server; " +
     "\"Remember\" keeps them in this browser's storage until you choose \"Forget my choices\"."));
@@ -338,7 +342,6 @@
       var chosen = count(state[c.id]);
       catInputs[c.id].checked = chosen > 0;
       catInputs[c.id].indeterminate = chosen > 0 && chosen < c.makers.length;
-      catInputs[c.id].setAttribute("aria-checked", chosen === 0 ? "false" : (chosen === c.makers.length ? "true" : "mixed"));
       c.makers.forEach(function (m) { makerInputs[c.id][m.id].checked = !!(state[c.id] && state[c.id][m.id]); });
       makerSummaries[c.id].textContent = "Makers of " + c.name + ": " + (chosen === 0 ? "none chosen" :
         (chosen === c.makers.length ? "all " + chosen : chosen + " of " + c.makers.length));

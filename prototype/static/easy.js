@@ -21,9 +21,17 @@
     if (text) { node.textContent = text; }
     return node;
   }
+  // Says what a change of equipment did. It stays in place while the list below
+  // is rebuilt, so that screen readers announce it.
+  var status = el("p", { "class": "ok", role: "status", hidden: "hidden" });
+  easy.parentNode.insertBefore(status, easy);
+  function tell(text, warn) {
+    status.className = warn ? "warn" : "ok";
+    if (status.textContent !== text) { status.textContent = text; }
+  }
   function view(name) {
     var isEasy = name === "easy";
-    easy.hidden = !isEasy; advanced.hidden = isEasy;
+    easy.hidden = !isEasy; status.hidden = !isEasy; advanced.hidden = isEasy;
     easyButton.setAttribute("aria-pressed", String(isEasy));
     advancedButton.setAttribute("aria-pressed", String(!isEasy));
   }
@@ -65,7 +73,7 @@
     var red = g.tier === 2;
     var node = el("article", { "class": "light " + (red ? "red" : "yellow") });
     node.appendChild(el("p", { "class": "flag" }, red ? "Red: do now" : (g.tier === 1 ? "Yellow: do this week" : "Yellow: do at the next update")));
-    node.appendChild(el("h4", {}, g.category + ": " + g.maker));
+    node.appendChild(el("h3", {}, g.category + ": " + g.maker));
     node.appendChild(el("p", { "class": "ask" }, sentence(g)));
     node.appendChild(el("p", { "class": "small" }, why(g)));
     if (g.pillar) {
@@ -99,7 +107,9 @@
     if (last.everything) {
       easy.appendChild(el("p", { "class": "note" }, "This covers every kind of equipment. Choose your equipment above for a shorter list."));
     }
-    if (!last.any) { easy.appendChild(el("p", { "class": "warn" }, "No equipment is ticked. Choose your equipment above.")); return; }
+    if (!last.any) { tell("No equipment is ticked. Choose your equipment above.", true); return; }
+    tell(list.length ? list.length + (list.length === 1 ? " item" : " items") + " for your IT provider: " + reds.length + " red, " +
+      yellows.length + " yellow." : "No bulletins this period for the equipment you chose.", false);
     if (list.length) {
       var copy = el("button", { type: "button" }, "Copy this list for my IT provider");
       var said = el("span", { "class": "small", role: "status" });

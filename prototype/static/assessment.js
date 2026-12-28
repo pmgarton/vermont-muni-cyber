@@ -142,7 +142,10 @@
   var back = el("button", { type: "button" }, "Back");
   var next = el("button", { type: "button", "class": "primary" }, "Next");
   tools.appendChild(back); tools.appendChild(next);
-  var note = el("p", { "class": "warn", hidden: "hidden", role: "status" });
+  // The status area is always there, so that screen readers announce a message when it appears inside.
+  var note = el("p", { "class": "warn", hidden: "hidden" });
+  var noteBox = el("div", { role: "status" });
+  noteBox.appendChild(note);
   var keep = el("div", { "class": "actions" });
   var rememberLabel = el("label");
   var remember = el("input", { type: "checkbox", id: "remember-answers" });
@@ -150,7 +153,7 @@
   rememberLabel.appendChild(document.createTextNode(" Remember my answers on this device"));
   var clear = el("button", { type: "button" }, "Clear my answers");
   keep.appendChild(rememberLabel); keep.appendChild(clear);
-  [progress, bar, stageBox, tools, note, keep,
+  [progress, bar, stageBox, tools, noteBox, keep,
     el("p", { "class": "small" }, "Your answers stay in this browser. They are not sent to the State or anyone else, and they are kept " +
       "after you close the page only if you tick \"Remember\". Do not tick it on a shared computer: your answers describe the town's weak points.")
   ].forEach(function (n) { form.appendChild(n); });

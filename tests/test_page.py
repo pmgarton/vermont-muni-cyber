@@ -101,6 +101,19 @@ class Page(unittest.TestCase):
                 self.assertEqual(reply.status_code, 200)
                 self.assertNotIn("\u2014", reply.get_data(as_text=True))
 
+    def test_accessibility_basics(self):
+        with mock.patch.object(app, "CONNECTION_STRING", ""):
+            pages = [app.app.test_client().get(path).get_data(as_text=True) for path in ("/", "/how-it-works", "/record/1")]
+        for html in pages:
+            self.assertIn('<html lang="en">', html)
+            self.assertRegex(html, r"<title>[^<]+</title>")
+            self.assertEqual((html.count("<main>"), html.count("</main>")), (1, 1))
+            self.assertNotIn("http-equiv", html)       # no timed reload
+        table = app._table(["A", "B"], [(1, 2)]) + app._handled_html(True, [("2026-12-01", "CVE-2026-1", "x", "y", "Low", "", 0)])
+        self.assertNotRegex(table, r"<th(?! scope)[ >]")
+        for text in app.SCRIPTS:
+            self.assertNotIn("aria-checked", text)     # the browser reports native check boxes itself
+
     def test_nothing_on_the_page_accepts_a_post(self):
         for rule in app.app.url_map.iter_rules():
             self.assertLessEqual(rule.methods, {"GET", "HEAD", "OPTIONS"})

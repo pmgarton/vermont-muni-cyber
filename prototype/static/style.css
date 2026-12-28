@@ -53,7 +53,10 @@ button.linkish { border: 0; padding: 0; background: none; text-decoration: under
 .steps { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1.2rem 0; }
 .steps button { flex: 1 1 200px; text-align: left; padding: .6rem .9rem; }
 .steps button[aria-current] { background: #1F3A5F; color: #fff; }
-h2:focus, h3:focus, article:focus { outline: none; }
+/* Focus moved by the page is outlined for keyboard users and not after a mouse click. */
+h2:focus:not(:focus-visible), h3:focus:not(:focus-visible), article:focus:not(:focus-visible) { outline: none; }
+h2:focus-visible, h3:focus-visible, article:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px solid #B7791F; outline-offset: 2px; }
+a { overflow-wrap: anywhere; }
 .question { border: 1px solid #C9D3DE; border-radius: 4px; padding: .6rem 1rem .8rem; margin: 1rem 0; }
 .question legend { font-weight: 600; color: #1F3A5F; padding: 0 .3rem; }
 .question p { margin: .2rem 0 .5rem; }
@@ -73,14 +76,14 @@ ol.top { padding-left: 1.3rem; }
 .switch { display: flex; gap: .5rem; margin: 1rem 0; }
 .switch button[aria-pressed="true"] { background: #1F3A5F; color: #fff; }
 .light { border: 1px solid #C9D3DE; border-left: 12px solid; border-radius: 4px; padding: .3rem 1.1rem .5rem; margin: .8rem 0; background: #fff; }
-.light h4 { margin: .1rem 0 .3rem; font-size: 1.08rem; color: #1F2933; }
+.light h3 { margin: .1rem 0 .3rem; font-size: 1.08rem; color: #1F2933; }
 .light p { margin: .3rem 0; }
 .light .flag { font-size: .85rem; font-weight: 700; }
 .light.red { border-left-color: #B3261E; } .light.red .flag { color: #B3261E; }
 .light.yellow { border-left-color: #E0A100; } .light.yellow .flag { color: #7A5600; }
 .light.green { border-left-color: #2E7D32; } .light.green .flag { color: #2E7D32; }
 [hidden] { display: none !important; }
-@media (max-width: 600px) { body { margin: 1rem auto; } .pillar .p-name { min-width: 0; display: block; } }
+@media (max-width: 600px) { body { margin: 1rem auto; } td, th { overflow-wrap: anywhere; } .pillar .p-name { min-width: 0; display: block; } }
 @media print {
   body { margin: 0; max-width: none; }
   .steps, .no-print, #step-1, #step-3, .intro, footer { display: none !important; }

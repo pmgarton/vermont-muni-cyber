@@ -482,8 +482,9 @@ def _handled_html(ok, rows):
     {len(rows) - flagged} of them would not have been shown anyway (they did not match the device
     catalogue or did not meet the keep rule); {flagged} matched the catalogue and met the keep rule, so
     they would otherwise have appeared as a notice (marked "Yes" in the last column).</p>
-    <table><thead><tr><th>Published</th><th>CVE</th><th>Product</th><th>Microsoft's title</th>
-    <th>Microsoft rating</th><th>Would otherwise have been shown</th></tr></thead><tbody>{body}</tbody></table>
+    <table><thead><tr><th scope="col">Published</th><th scope="col">CVE</th><th scope="col">Product</th>
+    <th scope="col">Microsoft's title</th><th scope="col">Microsoft rating</th>
+    <th scope="col">Would otherwise have been shown</th></tr></thead><tbody>{body}</tbody></table>
   </details>"""
 
 
@@ -682,7 +683,7 @@ def _card_html(card):
 def _table(headers, rows):
     if not rows:
         return ""
-    head = "".join(f"<th>{escape(h)}</th>" for h in headers)
+    head = "".join(f'<th scope="col">{escape(h)}</th>' for h in headers)
     body = "".join(
         "<tr>" + "".join(
             f"<td>{escape(_plain('' if value is None else str(value)))}</td>" for value in row
@@ -728,14 +729,13 @@ def read_model_check(state):
         return False, "No model check is stored yet (sql/006_catalogue_tags.sql adds it).", "", ""
 
 
-def _shell(title, body, head=""):
+def _shell(title, body):
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{escape(title)}</title>
-  {head}
   <style>
 {STYLE}
   </style>
@@ -785,7 +785,8 @@ def home():
   <div id="easy-view" hidden></div>
   <script type="application/json" id="panel-data">{_panel_data(run_info.get("catalogue", ""))}</script>"""
     scripts = "".join(f"<script>{text}</script>\n" for text in SCRIPTS)
-    body = f"""  <h1>Municipal Cybersecurity Dashboard</h1>
+    body = f"""  <main>
+  <h1>Municipal Cybersecurity Dashboard</h1>
   <p class="note intro"><strong>Prototype.</strong> Find out where your town stands on cybersecurity, what to do
   first, and which current warnings may matter to you. Questions, next steps and estimates are drafts. This is
   not an official State of Vermont service. <a href="/how-it-works">How this works</a></p>
@@ -819,11 +820,11 @@ def home():
       {handled_html}
     </div>
   </section>
+  </main>
   <script type="application/json" id="assessment-data">{_embedded_json(PILLARS)}</script>
   <footer>Page generated {now}. <a href="/how-it-works">How this works</a></footer>
   {scripts}"""
-    head = '<noscript><meta http-equiv="refresh" content="20"></noscript>' if waking else ""
-    return _clean_page(_shell("Municipal Cybersecurity Dashboard (prototype)", body, head))
+    return _clean_page(_shell("Municipal Cybersecurity Dashboard (prototype)", body))
 
 
 @app.route("/how-it-works")
@@ -848,7 +849,8 @@ def how_it_works():
     model_ok, model_message, model_detail, model_question = read_model_check(state)
     model_class = "ok" if model_ok else "warn"
     drafts = "".join(f"<li>{escape(item)}</li>" for item in PILLARS.get("drafts", []))
-    body = f"""  <p><a href="/">Back to the dashboard</a></p>
+    body = f"""  <main>
+  <p><a href="/">Back to the dashboard</a></p>
   <h1>How this works</h1>
   <p class="note"><strong>Prototype.</strong> The app pulls public security feeds (CISA, Microsoft, three
   firewall vendors and MS-ISAC) into Azure SQL Database, matches them to a generic device catalogue, and asks an
@@ -950,6 +952,7 @@ def how_it_works():
   <p class="small">Question sent: {escape(model_question)}</p>
   <p class="{model_class}">{escape(model_message)}</p>
   <p class="small">{escape(model_detail)}</p>
+  </main>
   <footer>Page generated {now}.</footer>"""
     return _clean_page(_shell("How this works: Municipal Cybersecurity Dashboard (prototype)", body))
 
@@ -990,10 +993,11 @@ def record(record_id):
     except Exception:
         app.logger.exception("Generation record could not be read")
     if row is None:
-        return "<p>That record was not found.</p><p><a href='/'>Back</a></p>", 404
+        return _clean_page(_shell("Record not found", "<main><h1>Record not found</h1>"
+                                  "<p><a href=\"/\">Back to the dashboard</a></p></main>")), 404
     values = dict(zip(columns, row))
     facts = "".join(
-        f"<tr><th>{escape(label)}</th><td>{escape('' if values[name] is None else str(values[name]))}</td></tr>"
+        f"<tr><th scope=\"row\">{escape(label)}</th><td>{escape('' if values[name] is None else str(values[name]))}</td></tr>"
         for label, name in labels
     )
     sections = "".join(
@@ -1012,11 +1016,13 @@ def record(record_id):
   th {{ background: #EEF3F8; }}
   pre {{ white-space: pre-wrap; word-wrap: break-word; background: #F4F6F8; border: 1px solid #C9D3DE; padding: .75rem; font-size: .82rem; }}
 </style></head><body>
+<main>
 <p><a href="/">Back to the notices</a></p>
 <h1>How this notice was written</h1>
 <p>This is the stored record of one request to the AI model. It is written once and not changed.</p>
 <table>{facts}</table>
 {sections}
+</main>
 </body></html>"""
 
 
