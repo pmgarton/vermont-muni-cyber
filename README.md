@@ -41,6 +41,9 @@ Known limit: Palo Alto Networks bulletins about flaws in other companies'
 software may not appear under firewalls, because its public feed does not say
 which of its products they affect.
 
+Known limit: the makers' public lists hold only their newest entries and may not
+go back 90 days, so an attacked flaw that only the maker reported could be missing.
+
 Only public sources are used; none needs an account or key. The app holds no
 town-specific or non-public data.
 

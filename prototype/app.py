@@ -120,11 +120,23 @@ def read_database():
         )
 
 
+def _feed_limits(health):
+    """One line naming the sources whose own list did not go back far enough
+    in the latest full run (see vendor_feeds._reach_note), or "". This is a
+    limit of the source, not a problem. Runs before v26 have no such notes."""
+    found = []
+    for feed in (health or {}).values():
+        match = re.search(r"list goes back only to ([\d-]+), not to ([\d-]+)", str(feed.get("note") or ""))
+        if match:
+            found.append(f"{feed.get('name')} goes back only to {match.group(1)} ({match.group(2)} was wanted)")
+    return "Limits of the sources' own lists in that run: " + "; ".join(found) + "." if found else ""
+
+
 def read_feeds():
-    """Return (ok, message, summary_rows, recent_rows) for the advisory feeds.
-    Never raises."""
+    """Return (ok, message, summary_rows, recent_rows, limits) for the advisory
+    feeds; limits is a line of text or "". Never raises."""
     if not CONNECTION_STRING:
-        return False, "No database connection is configured.", [], []
+        return False, "No database connection is configured.", [], [], ""
     try:
         from mssql_python import connect
 
@@ -137,7 +149,7 @@ def read_feeds():
             )
             last = cursor.fetchone()
             if last is None:
-                return False, "The feeds have not been pulled yet.", [], []
+                return False, "The feeds have not been pulled yet.", [], [], ""
             cursor.execute(
                 "SELECT source, COUNT(*), SUM(CAST(exploited AS INT)), "
                 "SUM(CASE WHEN severity = 'Critical' THEN 1 ELSE 0 END), "
@@ -199,7 +211,7 @@ def read_feeds():
             if problems:
                 message += " Problem: " + ", ".join(problems) + " returned nothing, failed or was cut short."
                 status = "problem"
-        return status == "ok", message, summary, recent
+        return status == "ok", message, summary, recent, _feed_limits(health)
     except Exception:
         app.logger.exception("Feed summary failed")
         return (
@@ -207,6 +219,7 @@ def read_feeds():
             "The feed tables could not be read. They may not have been created yet.",
             [],
             [],
+            "",
         )
 
 
@@ -805,8 +818,9 @@ def how_it_works():
     status_class = "ok" if ok else "warn"
     waking = bool(CONNECTION_STRING) and not ok
     state = ("error", None) if waking else published_state()
-    feeds_ok, feeds_message, feed_summary, feed_recent = (
-        (False, "The database is waking up. Reload in about 20 seconds.", [], []) if waking else read_feeds())
+    feeds_ok, feeds_message, feed_summary, feed_recent, feed_limits = (
+        (False, "The database is waking up. Reload in about 20 seconds.", [], [], "") if waking else read_feeds())
+    limits_line = f'<p class="small">{escape(feed_limits)}</p>' if feed_limits else ""
     feeds_class = "ok" if feeds_ok else "warn"
     summary_table = _table(["Source", "Records stored", "Reported exploited", "Ratings", "Newest"], feed_summary)
     recent_table = _table(["Added to CISA catalog", "CVE", "Vendor", "Product"], feed_recent)
@@ -864,7 +878,10 @@ def how_it_works():
   or Palo Alto Networks rates it Critical or High or reports it exploited, or MS-ISAC rates the risk to small
   government entities High). NIST NVD scores are used only for ranking. Fixes Microsoft
   applies on its own side are set aside. Items count for {CATALOGUE.get("lookback_days", 45)} days,
-  and flaws known to be used in attacks for {CATALOGUE.get("exploited_lookback_days", 90)} days. The days run from the newest of the
+  and flaws known to be used in attacks for {CATALOGUE.get("exploited_lookback_days", 90)} days. The makers' own
+  public lists (Cisco, Fortinet and Palo Alto Networks) hold only their newest entries and may not go back that far.
+  For older flaws the app relies on the CISA catalog and on what earlier refreshes stored, so a flaw used in attacks
+  that only the maker reported could be missing. The days run from the newest of the
   publication dates and the day CISA added the flaw to its catalog; the date a vendor revised an advisory counts
   only when that vendor reports attacks, the flaw is not in the CISA catalog, and the advisory was first published
   within the last {CATALOGUE.get("revision_lookback_days", 365)} days. Microsoft's own fixes are combined into one notice per
@@ -897,6 +914,7 @@ def how_it_works():
   that fails or returns nothing is recorded and flagged below; the run carries on. A run is started by an operator with <code>az containerapp exec</code> and logged in
   <code>dbo.refresh_runs</code>; nothing on this page can trigger a download or a model call.</p>
   <p class="{feeds_class}">{escape(feeds_message)}</p>
+  {limits_line}
   {summary_table}
   {recent_heading}
   {recent_table}
