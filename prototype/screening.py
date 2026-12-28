@@ -739,7 +739,7 @@ def screen(records, profile, today=None):
     for card in all_cards:
         card["older_fixes_left_out"] = (card["kind"] == "microsoft_monthly"
                                         and (card["family"], card["members"][0]["ms_release"]) in aged)
-    written = allocate_ai_budget(all_cards, int(profile.get("ai_budget", 40)),
+    written = allocate_ai_budget(all_cards, int(profile.get("ai_budget", 45)),
                                  int(profile.get("display_limit", 10)), cutoffs[0])
     for position, card in enumerate(all_cards, start=1):
         card["rank"] = position

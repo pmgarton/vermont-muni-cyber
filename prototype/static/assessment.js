@@ -175,7 +175,6 @@
       input.checked = answers[q.id] === o.id;
       input.addEventListener("change", function () {
         answers[q.id] = o.id;
-        send("vtmcd:answered", {});
         var extra = stages[stage].items.filter(function (i) { return i.extra && i.q.show_if.question === q.id; })[0];
         if (extra) {
           var box = stageBox.querySelector('[data-question="' + extra.q.id + '"]');
@@ -343,7 +342,7 @@
   if (restored === "ok") { remember.checked = true; }
   drawStage(false);
   drawResults();
-  if (restored === "ok") { send("vtmcd:answered", {}); send("vtmcd:go", { step: 2, focus: false }); }
+  if (restored === "ok") { send("vtmcd:go", { step: 2, focus: false }); }
   if (restored === "invalid") {
     say(forget() ? "Your saved answers were for an older version of the questions, so they were cleared." :
       "Your saved answers are for an older version of the questions and could not be used.");

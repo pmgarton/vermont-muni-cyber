@@ -4,7 +4,7 @@
  "lookback_days": 45,
  "exploited_lookback_days": 90,
  "revision_lookback_days": 365,
- "ai_budget": 40,
+ "ai_budget": 45,
  "display_limit": 10,
  "categories": [
   {

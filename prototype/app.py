@@ -763,7 +763,8 @@ def home():
             '<div class="warn" id="waking"><p><strong>The bulletins are waking up.</strong> The database '
             'pauses when idle. Reload in about 20 seconds to see them. The assessment works now; answers '
             'you have not chosen to remember are lost when the page reloads.</p>'
-            '<button type="button" id="waking-reload" hidden>Reload now</button></div>')
+            '<button type="button" id="waking-reload" hidden>Reload now</button> '
+            '<span id="waking-ready" role="status"></span></div>')
     else:
         bulletins_note = _updated_html(run_info.get("updated")) if cards_ok else f'<p class="warn">{escape(cards_message)}</p>'
     panel_html = ""
@@ -916,7 +917,7 @@ def how_it_works():
   refresh counts them and names those with known ransomware use.
   Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice marked
   "Act now", to other flaws used in attacks and dated inside the normal window, and to the most urgent notice for each kind of equipment and maker, up to a
-  budget of about 40 per run. Notices are ranked: known ransomware use or exploitation confirmed
+  budget of {CATALOGUE.get("ai_budget", 45)} per run. Notices are ranked: known ransomware use or exploitation confirmed
   by Microsoft or the vendor first, then other items in the CISA catalog, then the rest; newest first, then
   highest severity score, within each group.</p>
   <p class="{screen_class}">{escape(screen_message)}</p>

@@ -124,6 +124,21 @@ class Page(unittest.TestCase):
             self.assertIn('<div id="signin-note" class="note" hidden></div>', client.get("/").get_data(as_text=True))
             self.assertIn("outside the equipment list are not shown", client.get("/how-it-works").get_data(as_text=True))
 
+    def test_nothing_reloads_by_itself(self):
+        with mock.patch.object(app, "read_database", lambda: (False, "asleep", [])), \
+                mock.patch.object(app, "CONNECTION_STRING", "x"):
+            html = app.app.test_client().get("/").get_data(as_text=True)
+        self.assertIn('<span id="waking-ready" role="status"></span>', html)
+        self.assertNotIn("http-equiv", html)
+        script = "".join(app.SCRIPTS)
+        self.assertEqual(script.count("location.reload"), 1)      # only behind the button
+        self.assertIn('reload.addEventListener("click", function () { window.location.reload(); });', script)
+
+    def test_the_budget_shown_is_the_one_used(self):
+        with mock.patch.object(app, "CONNECTION_STRING", ""):
+            html = app.app.test_client().get("/how-it-works").get_data(as_text=True)
+        self.assertIn(f"budget of {catalogue()['ai_budget']} per run", html)
+
     def test_nothing_on_the_page_accepts_a_post(self):
         for rule in app.app.url_map.iter_rules():
             self.assertLessEqual(rule.methods, {"GET", "HEAD", "OPTIONS"})
