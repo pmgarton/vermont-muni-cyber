@@ -76,7 +76,8 @@ class Grouping(unittest.TestCase):
     def test_group_text(self):
         _, found, _ = screen(self.mitel)
         text = cards.build_source_text(next(c for c in found if c["kind"] == "kev_group"))
-        self.assertTrue(text.startswith("Type of notice: 7 flaws in one"))
+        self.assertTrue(text.startswith("Type of notice: 7 flaws under one CISA product entry"))
+        self.assertNotIn("highest score first", text)
         self.assertNotIn("Microsoft", text)
 
     def test_keys_are_unique_and_fit_the_column(self):
@@ -93,6 +94,11 @@ class Grouping(unittest.TestCase):
         _, found, _ = screen(records)
         self.assertEqual(sorted((c["card_key"], len(c["members"])) for c in found),
                          [("microsoft-hyperv-2026-Dec", 2), ("microsoft-hyperv-2026-Nov", 1)])
+
+    def test_attacked_hyper_v_flaw_is_also_windows(self):
+        quiet = msrc("CVE-2026-1", "Windows Hyper-V flaw")
+        self.assertEqual(screen([quiet])[1][0]["tags"], [("virtualisation", "microsoft-hyperv")])
+        self.assertIn(("windows", "microsoft-windows"), screen([dict(quiet, exploited="1")])[1][0]["tags"])
 
     def test_order_of_records_does_not_matter(self):
         keys = [c["card_key"] for c in screen(self.mitel)[1]]
@@ -127,6 +133,30 @@ class SavedRows(unittest.TestCase):
         self.assertEqual(titles["microsoft-windows-2026-Dec"],
                          "Microsoft Windows updates, 2026-Dec: 2 fixes combined")
         self.assertIn("Mitel MiCollab: 2 flaws used in attacks", titles.values())
+
+    def test_older_release_with_only_attacked_fixes(self):
+        records = [msrc("CVE-2026-1", "Windows Shell flaw", date="2026-10-13", release="2026-Oct", exploited="1"),
+                   msrc("CVE-2026-2", "Windows Kernel flaw", date="2026-10-13", release="2026-Oct"),
+                   msrc("CVE-2026-3", "Windows Kernel flaw")]
+        self.assertEqual(saved_titles(records)["microsoft-windows-2026-Oct"],
+                         "Microsoft Windows updates, 2026-Oct: 1 fix used in attacks")
+        texts = {c["card_key"]: cards.build_source_text(c) for c in screen(records)[1]}
+        self.assertIn("Fixes left out:", texts["microsoft-windows-2026-Oct"])
+        self.assertNotIn("Fixes left out:", texts["microsoft-windows-2026-Dec"])
+
+
+class OlderMicrosoftMonths(unittest.TestCase):
+    def test_a_failed_month_does_not_stop_the_run(self):
+        def load(months):
+            if months == ["2026-Oct"]:
+                raise OSError("no answer")
+            return [msrc("CVE-2026-1", "A", exploited="1"), msrc("CVE-2026-2", "B"),
+                    msrc("CVE-2026-3", "C", exploited="1")], months
+        with mock.patch.object(feeds, "load_msrc", load), mock.patch("builtins.print"), \
+                mock.patch.object(feeds, "msrc_release_ids", lambda since="": ["2026-Dec", "2026-Nov"]
+                                  + (["2026-Oct", "2026-Sep"] if since else [])):
+            found, read, failed = refresh.load_older_msrc("2026-09-29", {"CVE-2026-3"})
+        self.assertEqual(([r["cve_id"] for r in found], read, failed), (["CVE-2026-1"], ["2026-Sep"], ["2026-Oct"]))
 
 
 if __name__ == "__main__":

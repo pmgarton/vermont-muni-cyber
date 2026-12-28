@@ -16,8 +16,10 @@ and nothing here should be relied on for security decisions.
 3. Matches each advisory to every kind of equipment and maker it names, using a
    generic device catalogue (`prototype/device_catalogue.json`), keeps those that
    pass a fixed keep rule, and ranks them. Items count for 45 days, and flaws
-   known to be used in attacks for 90. Microsoft's fixes are grouped by product
-   family, and flaws CISA lists for one product on one day are one item.
+   known to be used in attacks for 90, from the day they were published or added
+   to the CISA catalog. Microsoft's fixes are grouped by product family and month.
+   Flaws that only CISA reports, with no Microsoft or vendor advisory, are grouped
+   when it added them for one product on one day.
 4. Asks a language model to write each kept item as a plain-language notice with a
    technical section for the town's IT vendor. Every model request is stored.
 5. Shows one page with three steps:

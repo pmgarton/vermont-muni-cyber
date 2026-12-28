@@ -12,7 +12,7 @@ import json
 import os
 import re
 from urllib.parse import urlsplit
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import Flask
 from markupsafe import escape
@@ -370,9 +370,15 @@ def read_cards(state):
             tags = {}
             for card_key, category_id, maker_id in cursor.fetchall():
                 tags.setdefault(card_key, []).append((category_id, maker_id))
-            cursor.execute("SELECT profile_version, started_at FROM dbo.refresh_runs WHERE id = ?", (run_id,))
-            run_row = cursor.fetchone() or ("", None)
-            run_info = {"catalogue": run_row[0] or "", "updated": run_row[1]}
+            cursor.execute("SELECT profile_version FROM dbo.refresh_runs WHERE id = ?", (run_id,))
+            version = cursor.fetchone()
+            # The newest run, up to this one, that downloaded the sources: a run
+            # that only screened stored advisories does not make them newer.
+            cursor.execute("SELECT TOP 1 started_at FROM dbo.refresh_runs WHERE id <= ? AND status = 'ok' "
+                           "AND kev_count IS NOT NULL ORDER BY id DESC", (run_id,))
+            downloaded = cursor.fetchone()
+            run_info = {"catalogue": (version[0] if version else "") or "",
+                        "updated": downloaded[0] if downloaded else None}
         finally:
             conn.close()
         if not found:
@@ -547,7 +553,7 @@ def _updated_html(started, now=None):
     except Exception:  # no time zone data in the image
         local = started
     text = f"Bulletins last updated {local.day} {local.strftime('%B %Y')}."
-    if (now - started).days > STALE_DAYS:
+    if now - started > timedelta(days=STALE_DAYS):
         return f'<p class="warn" id="updated">{text} Newer warnings may be missing.</p>'
     return f'<p class="small" id="updated">{text}</p>'
 
@@ -857,14 +863,19 @@ def how_it_works():
   Vulnerabilities catalog, or Microsoft reports it exploited, or Microsoft rates it Critical, or Cisco, Fortinet
   or Palo Alto Networks rates it Critical or High or reports it exploited, or MS-ISAC rates the risk to small
   government entities High). NIST NVD scores are used only for ranking. Fixes Microsoft
-  applies on its own side are set aside. Items count for {CATALOGUE.get("lookback_days", 45)} days after
-  publication, and flaws known to be used in attacks for {CATALOGUE.get("exploited_lookback_days", 90)} days. Microsoft's own fixes are combined into one notice per product family
-  (Windows, Office,
-  Exchange, Edge, Hyper-V) and monthly release. An older release is replaced by the newest one when that is
+  applies on its own side are set aside. Items count for {CATALOGUE.get("lookback_days", 45)} days,
+  and flaws known to be used in attacks for {CATALOGUE.get("exploited_lookback_days", 90)} days. The days run from the newest of the
+  publication dates and the day CISA added the flaw to its catalog; the date a vendor revised an advisory counts
+  only when that vendor reports attacks and first published it within the last
+  {CATALOGUE.get("revision_lookback_days", 365)} days. Microsoft's own fixes are combined into one notice per
+  product family (Windows, Office, Exchange, Edge, Hyper-V) and monthly release. An older release is replaced by the newest one when that is
   expected to include its fixes (Windows, Edge and Exchange updates are cumulative; an Office release only
   when it covers the same Office applications), and is kept, with a request to confirm its fixes are
-  installed, when it holds a fix known to be exploited. A vendor or MS-ISAC advisory covering several CVEs
-  becomes one notice, and so do flaws in one product that CISA added to its catalog on the same day.
+  installed, when it holds a fix known to be exploited. Hyper-V releases always stay as separate notices. In a
+  release older than the normal window, only the fixes known to be used in attacks are shown. A vendor or MS-ISAC
+  advisory covering several CVEs becomes one notice, and so do flaws with no Microsoft or vendor record that CISA
+  added to its catalog on the same day under one product entry. A Hyper-V flaw used in attacks is also shown under
+  Windows.
   Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice about
   a flaw used in attacks and dated inside the normal window, and to the most urgent notice for each kind of equipment and maker, up to a
   budget of about 40 per run. Notices are ranked: known ransomware use or exploitation confirmed

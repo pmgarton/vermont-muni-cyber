@@ -25,12 +25,16 @@ RULE_TEXT = (
     "Critical or High or reports it exploited OR MS-ISAC rates the risk to small "
     "government entities High; the MS-ISAC rating does not apply to Microsoft's own "
     "fixes). NIST NVD scores are used only for ranking. Items published before the "
-    "lookback window are not considered; flaws known to be used in attacks have a longer window. Items Microsoft marks 'Customer Action "
+    "lookback window are not considered; flaws known to be used in attacks have a longer window. An item's date is "
+    "the newest of its publication dates and the day CISA added it to the catalog; a vendor's revision date counts "
+    "only when the vendor reports attacks. Items Microsoft marks 'Customer Action "
     "Required: No' are set aside unless they are in the CISA catalog. Microsoft's "
     "fixes are combined into one card per update family (Windows, Office, Exchange, "
     "Edge, Hyper-V) and release; an older release is replaced by the newest one when the newer release covers "
-    "the same products, and is kept when it holds a fix known to be exploited; a vendor or MS-ISAC advisory "
-    "covering several CVEs is one card, and so are CISA-only flaws in one product added on the same day. Every card is ranked: known ransomware use or "
+    "the same products, and is kept when it holds a fix known to be exploited; Hyper-V releases are always kept "
+    "separately; a vendor or MS-ISAC advisory "
+    "covering several CVEs is one card, and so are flaws with no Microsoft or vendor record that CISA added on the "
+    "same day under one product entry. Every card is ranked: known ransomware use or "
     "exploitation confirmed by Microsoft or the vendor first, then other items in the "
     "CISA catalog, then the rest; within each group newest first, then highest "
     "severity score. All cards are listed; AI-written text goes to the top cards, "
@@ -185,13 +189,14 @@ def build_source_text(card):
         first = members[0]
         shown = members[:MAX_MEMBERS_IN_PROMPT]
         parts = [
-            f"Type of notice: {len(members)} flaws in one product, added to the CISA Known Exploited "
+            f"Type of notice: {len(members)} flaws under one CISA product entry, added to the CISA Known Exploited "
             "Vulnerabilities catalog on the same day, combined into one notice.",
             f"Vendor and product: {first['vendor']} {first['product']}",
             f"Kinds of equipment it concerns: {', '.join(card.get('categories') or [first['profile_item_name']])}",
             f"All {len(members)} are known to be exploited (CISA catalog, added {first['kev_date']}).",
             "",
-            f"Details of {len(shown)} of them (highest score first):",
+            f"Details of {len(shown)} of them"
+            + (" (highest score first):" if any(m["cvss_base"] for m in members) else ":"),
         ]
         for member in shown:
             parts.extend(["", _member_block(member)])
@@ -215,6 +220,9 @@ def build_source_text(card):
         *([f"Newer release: Microsoft has also published its {card['newer_release']} updates for this family. "
            "This code cannot confirm that those updates include the fixes in this notice; the IT vendor "
            "should confirm that these fixes are installed."] if card.get("newer_release") else []),
+        *(["Fixes left out: this release is partly older than the period this service covers. Its older fixes "
+           "that are not known to be exploited are left out, so the counts below describe this notice, not "
+           "the whole Microsoft release."] if card.get("older_fixes_left_out") else []),
         f"Fixes in this notice that passed the keep rule: {len(members)}",
         f"Of these, rated Critical by Microsoft: {len(critical)}",
         f"Of these, known to be exploited (CISA catalog or Microsoft): {len(exploited)}",

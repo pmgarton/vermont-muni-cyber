@@ -217,6 +217,7 @@
     },
     {
      "id": "foxit",
+     "ask": "Foxit PDF software",
      "name": "Foxit",
      "coverage": "indirect",
      "rules": [
@@ -478,6 +479,7 @@
    "makers": [
     {
      "id": "fortinet",
+     "ask": "Fortinet equipment, such as a firewall or VPN",
      "name": "Fortinet",
      "coverage": "direct",
      "rules": [
@@ -998,6 +1000,7 @@
     },
     {
      "id": "zyxel-nas",
+     "ask": "Zyxel network storage",
      "name": "Zyxel NAS",
      "coverage": "indirect",
      "rules": [
@@ -1266,6 +1269,7 @@
     },
     {
      "id": "cisco-duo",
+     "ask": "Cisco Duo or another Cisco sign-in tool",
      "name": "Cisco Duo and ISE",
      "coverage": "direct",
      "rules": [
@@ -1353,6 +1357,7 @@
     },
     {
      "id": "sophos-endpoint",
+     "ask": "Sophos to protect our computers",
      "name": "Sophos endpoint",
      "coverage": "indirect",
      "rules": [

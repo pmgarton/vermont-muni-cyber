@@ -271,6 +271,45 @@ def write_cards(cursor, run_id, started_by, kept_cards, profile_version):
     return generated, reused, failed
 
 
+def card_title(card):
+    """The original, not AI-written, title of a notice."""
+    first, count = card["members"][0], len(card["members"])
+    if card["kind"] == "microsoft_monthly":
+        fixes = "fix" if count == 1 else "fixes"
+        if all(screening.is_exploited(member) for member in card["members"]):
+            what = f"{count} {fixes} used in attacks"
+        else:
+            what = f"{count} {fixes}{'' if count == 1 else ' combined'}"
+        return f"Microsoft {card.get('family_name') or 'monthly'} updates, {first['ms_release']}: {what}"
+    if card["kind"] == "kev_group":
+        return f"{first['vendor']} {first['product']}: {count} flaws used in attacks"
+    if card["kind"] == "advisory" and count > 1:
+        return f"{first.get('vendor_title') or first['title']} ({count} CVEs)"
+    return f"{first['vendor']}: {first['title'] or first['product']}"
+
+
+def load_older_msrc(since, known):
+    """Fixes Microsoft reports as exploited in releases before the two that are
+    always read, back to since. known: CVEs already read. A month that cannot
+    be read does not stop the run. Returns (records, months read, months failed)."""
+    records, found, failed = [], [], []
+    known, usual = set(known), feeds.msrc_release_ids()
+    for month in feeds.msrc_release_ids(since=since):
+        if month in usual:
+            continue
+        try:
+            loaded, read = feeds.load_msrc([month])
+        except Exception as error:
+            failed.append(month)
+            print(f"  FAILED {month}: {type(error).__name__}: {error}")
+            continue
+        found += read
+        fresh = [r for r in loaded if r["exploited"] == "1" and r["cve_id"] not in known]
+        records += fresh
+        known |= {r["cve_id"] for r in loaded}
+    return records, found, failed
+
+
 def screen_and_save(cursor, run_id):
     """Read every stored advisory, apply the device catalogue and the keep rule,
     and save what was considered. Returns (note, kept_cards, profile_version)."""
@@ -300,20 +339,9 @@ def screen_and_save(cursor, run_id):
     # every run, and the category-and-maker pairs each one concerns.
     card_rows, tag_rows = [], []
     for card in all_cards:
-        first = card["members"][0]
-        if card["kind"] == "microsoft_monthly":
-            count = len(card["members"])
-            title = (f"Microsoft {card.get('family_name') or 'monthly'} updates, {first['ms_release']}: "
-                     f"{count} {'fix' if count == 1 else 'fixes combined'}")
-        elif card["kind"] == "kev_group":
-            title = f"{first['vendor']} {first['product']}: {len(card['members'])} flaws used in attacks"
-        elif card["kind"] == "advisory" and len(card["members"]) > 1:
-            title = f"{first.get('vendor_title') or first['title']} ({len(card['members'])} CVEs)"
-        else:
-            title = f"{first['vendor']}: {first['title'] or first['product']}"
         card_rows.append((
             run_id, card["card_key"][:60], card["rank"], card["kind"][:30], card["tier"],
-            cards.urgency_label(card)[:100], title[:500], card["newest_date"] or "",
+            cards.urgency_label(card)[:100], card_title(card)[:500], card["newest_date"] or "",
             ", ".join(m["cve_id"] for m in card["members"]),
             "\n".join(cards.card_links(card)), "; ".join(card["reasons"])[:1000],
             "; ".join(card["categories"])[:1000], len(card["members"]),
@@ -494,17 +522,14 @@ def run(started_by, screen_only=False, with_cards=True):
 
         profile = screening.load_catalogue()
         cutoff, exploited_cutoff = screening.window_cutoffs(profile)
-        # Older Microsoft releases: only the fixes Microsoft reports as exploited.
-        known = {r["cve_id"] for r in msrc}
-        older_ids = [r for r in feeds.msrc_release_ids(since=exploited_cutoff) if r not in feeds.msrc_release_ids()]
-        older, older_found = feeds.load_msrc(older_ids) if older_ids else ([], [])
-        older = [r for r in older if r["exploited"] == "1" and r["cve_id"] not in known]
+        older, older_found, older_failed = load_older_msrc(exploited_cutoff, {r["cve_id"] for r in msrc})
         msrc += older
         print(f"  {len(older)} more reported exploited, from {', '.join(older_found) or 'no older release'}.")
         health = {
             "cisa_kev": {"name": "CISA Known Exploited Vulnerabilities", "count": len(kev), "ok": True, "note": ""},
-            "msrc": {"name": "Microsoft security updates", "count": len(msrc), "ok": True,
-                     "note": ", ".join(releases) or "no release found"},
+            "msrc": {"name": "Microsoft security updates", "count": len(msrc), "ok": not older_failed,
+                     "note": (", ".join(releases) or "no release found")
+                             + (f"; could not read {', '.join(older_failed)}" if older_failed else "")},
         }
         vendor_records = []
         for source, name, loader in VENDOR_LOADERS:

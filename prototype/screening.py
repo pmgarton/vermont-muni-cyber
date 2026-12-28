@@ -315,6 +315,19 @@ def match_catalogue(item, catalogue):
                         "coverage": maker.get("coverage", "indirect"), "evidence": evidence,
                     })
                     break
+    # Some Hyper-V parts are in ordinary Windows computers, so a Hyper-V flaw
+    # used in attacks concerns offices that chose only Windows as well.
+    pairs = {(m["category_id"], m["maker_id"]) for m in matches}
+    if ("virtualisation", "microsoft-hyperv") in pairs and is_exploited(item):
+        for category in catalogue["categories"]:
+            for maker in category["makers"]:
+                pair = (category["id"], maker["id"])
+                if pair == ("windows", "microsoft-windows") and pair not in pairs:
+                    matches.append({
+                        "category_id": category["id"], "category_name": category["name"],
+                        "maker_id": maker["id"], "maker_name": maker["name"],
+                        "coverage": maker.get("coverage", "indirect"), "evidence": "Hyper-V flaw used in attacks",
+                    })
     return matches
 
 
@@ -391,8 +404,8 @@ _OFFICE_TERMS = ["Office", "Excel", "Word", "Outlook", "PowerPoint", "OneNote", 
 def microsoft_family(item):
     """The Microsoft update family a Microsoft-issued fix belongs to, decided
     from Microsoft's own product family and title, not from catalogue order.
-    Hyper-V is its own family, because only offices with virtual servers need
-    it. Returns '' for products updated on their own schedule; such fixes stay
+    Hyper-V is its own family, because it mostly concerns offices with virtual
+    servers. Returns '' for products updated on their own schedule; such fixes stay
     as separate notices."""
     if "msrc" not in item["sources"] or not item.get("ms_release"):
         return ""
@@ -709,6 +722,13 @@ def screen(records, profile, today=None):
 
     passed = [r for r in results if r["passed_rule"]]
     all_cards = build_cards(passed, profile)
+    # Microsoft releases partly older than the normal window: their other
+    # fixes are left out, and the text given to the model must say so.
+    aged = {(microsoft_family(item), item["ms_release"]) for item in merged
+            if item["ms_release"] and item["ms_date"] and item["ms_date"] < cutoffs[0]}
+    for card in all_cards:
+        card["older_fixes_left_out"] = (card["kind"] == "microsoft_monthly"
+                                        and (card["family"], card["members"][0]["ms_release"]) in aged)
     written = allocate_ai_budget(all_cards, int(profile.get("ai_budget", 40)),
                                  int(profile.get("display_limit", 10)), cutoffs[0])
     for position, card in enumerate(all_cards, start=1):
