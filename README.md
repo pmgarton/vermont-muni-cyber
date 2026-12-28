@@ -94,8 +94,22 @@ az containerapp update -n <app> -g <resource-group> --min-replicas 0 -o none
 A refresh takes roughly 10 to 12 minutes before the AI writing starts. Most of that
 is waiting between downloads, because some sites ask automated readers to go slowly.
 
+Only one refresh runs at a time: a second start is refused while another that
+began in the last 90 minutes has not finished. The command returns 0 only when the
+new bulletins were published (1: failed, 3: another refresh is running, 4: finished
+without publishing, as with `--no-cards`).
+
 Other options: `--screen-only` re-screens stored advisories without downloading
 (for example after editing the catalogue); `--no-cards` stops before calling the model.
+
+### As a Container Apps job (not set up yet)
+
+The same image can run the refresh as an Azure Container Apps job with the command
+`python refresh.py`. A job starts its own container and ends by itself, so nothing
+has to be kept awake and no terminal has to stay open. It is meant to be started by
+hand at first. The page still cannot start it. It needs its own managed identity,
+with the same rights as the app's, no automatic retries, and a time limit of at most
+90 minutes.
 
 ## License
 

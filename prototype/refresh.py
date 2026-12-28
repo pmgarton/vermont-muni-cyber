@@ -16,6 +16,7 @@ advisories each source returned, and whether it succeeded).
 import argparse
 import json
 import os
+import signal
 import sys
 import time
 import traceback
@@ -34,6 +35,12 @@ import vendor_feeds
 
 CONNECTION_STRING = os.getenv("AZURE_SQL_CONNECTIONSTRING", "")
 BATCH_SIZE = 200
+# A run marked 'running' that started within this time is taken to be in
+# progress, and no other may start. Older ones were cut off. The Container
+# Apps job's replica timeout must not be longer than this.
+IN_PROGRESS_MINUTES = 90
+# What the process returns. Only a published run is a success.
+EXIT_PUBLISHED, EXIT_FAILED, EXIT_ALREADY_RUNNING, EXIT_NOT_PUBLISHED = 0, 1, 3, 4
 CONNECT_ATTEMPTS = 6        # the serverless database can take a minute to wake
 CONNECT_WAIT_SECONDS = 20
 NVD_LOOKUPS_PER_RUN = 20    # NVD's keyless limit makes each lookup take about 6.5 seconds
@@ -377,11 +384,12 @@ def screen_and_save(cursor, run_id):
 
 
 def screen_and_write(cursor, run_id, started_by, with_cards):
+    """Returns the number of notices written, or None with --no-cards."""
     note, kept_cards, profile_version = screen_and_save(cursor, run_id)
     print(f"  {note}")
     if not with_cards:
         print("Cards skipped (--no-cards).")
-        return
+        return None
     print("Model check...")
     check = _with_heartbeat(cards.model_check)
     print(f"  {'ok' if check['ok'] else 'FAILED: ' + check.get('error', '')}")
@@ -391,14 +399,25 @@ def screen_and_write(cursor, run_id, started_by, with_cards):
     generated, reused, failed = write_cards(
         cursor, run_id, started_by, kept_cards, profile_version
     )
-    # Published: the page switches to this run's notices only now, when all
-    # of them have been written (or have failed and kept their old text).
-    cursor.execute(
-        "UPDATE dbo.refresh_runs SET cards_generated = ?, published_at = SYSUTCDATETIME() "
-        "WHERE id = ?",
-        (generated, run_id),
-    )
     print(f"  {generated} written, {reused} unchanged, {failed} failed.")
+    return generated
+
+
+def finish_run(cursor, run_id, written):
+    """Close the run. Published: the page switches to this run's notices only
+    now, when all of them have been written (or have failed and are shown with
+    their original titles). Until here the run is marked 'running', so that no
+    other can start. Returns the exit code."""
+    if written is None:
+        cursor.execute("UPDATE dbo.refresh_runs SET status = 'ok', finished_at = SYSUTCDATETIME() WHERE id = ?",
+                       (run_id,))
+        return EXIT_NOT_PUBLISHED
+    cursor.execute(
+        "UPDATE dbo.refresh_runs SET status = 'ok', finished_at = SYSUTCDATETIME(), "
+        "cards_generated = ?, published_at = SYSUTCDATETIME() WHERE id = ?",
+        (written, run_id),
+    )
+    return EXIT_PUBLISHED
 
 
 def _row(record):
@@ -484,33 +503,57 @@ def nvd_candidates(records, profile):
     return [cve for _, _, cve in wanted[:NVD_LOOKUPS_PER_RUN]]
 
 
+def start_run(cursor, started_by):
+    """Record a new run and return its id, or None when another is in
+    progress. One statement checks and records, and holds the table while it
+    does, so two starts at the same moment cannot both go ahead."""
+    cursor.execute(
+        "INSERT INTO dbo.refresh_runs (started_by) OUTPUT INSERTED.id "
+        "SELECT ? WHERE NOT EXISTS (SELECT 1 FROM dbo.refresh_runs WITH (TABLOCKX, HOLDLOCK) "
+        "WHERE status = 'running' AND started_at > DATEADD(minute, ?, SYSUTCDATETIME()))",
+        (started_by[:200], -IN_PROGRESS_MINUTES),
+    )
+    row = cursor.fetchone()
+    return row[0] if row else None
+
+
+class Stopped(BaseException):
+    """Azure asked the process to stop (a job stopped or timed out, or the app
+    restarted). Not an Exception, so that no feed or notice handler takes it
+    for a failure of its own and carries on."""
+
+
+def _stop(signum, frame):
+    raise Stopped("stopped by the system before it finished")
+
+
 def run(started_by, screen_only=False, with_cards=True):
+    """One refresh. Returns one of the EXIT_ codes."""
     if not CONNECTION_STRING:
-        print("No database connection is configured (AZURE_SQL_CONNECTIONSTRING).")
-        return 1
+        print("Not started: no database connection is configured (AZURE_SQL_CONNECTIONSTRING).")
+        return EXIT_FAILED
 
     conn = connect_with_retry()
     conn.setautocommit(True)
     cursor = conn.cursor()
 
-    cursor.execute(
-        "INSERT INTO dbo.refresh_runs (started_by) OUTPUT INSERTED.id VALUES (?)",
-        (started_by[:200],),
-    )
-    run_id = cursor.fetchone()[0]
+    run_id = start_run(cursor, started_by)
+    if run_id is None:
+        print(f"Not started: another refresh began less than {IN_PROGRESS_MINUTES} minutes ago and has not "
+              f"finished. If it was cut off, try again when that time has passed.")
+        conn.close()
+        return EXIT_ALREADY_RUNNING
     print(f"Run {run_id} started by {started_by}.")
 
     try:
         if screen_only:
             print("Screening the advisories already stored (no download)...")
-            screen_and_write(cursor, run_id, started_by, with_cards)
-            cursor.execute(
-                "UPDATE dbo.refresh_runs SET finished_at = SYSUTCDATETIME(), "
-                "status = 'ok', note = ? WHERE id = ?",
-                ("Screening only; feeds not downloaded in this run.", run_id),
-            )
+            written = screen_and_write(cursor, run_id, started_by, with_cards)
+            cursor.execute("UPDATE dbo.refresh_runs SET note = ? WHERE id = ?",
+                           ("Screening only; feeds not downloaded in this run.", run_id))
+            code = finish_run(cursor, run_id, written)
             print(f"Run {run_id} finished.")
-            return 0
+            return code
 
         print("Downloading the CISA KEV catalog...")
         kev = feeds.load_kev()
@@ -587,8 +630,7 @@ def run(started_by, screen_only=False, with_cards=True):
         note = (f"MSRC releases: {', '.join(releases) or 'none found'}. "
                 f"Feed problems: {', '.join(problems) if problems else 'none'}.")
         cursor.execute(
-            "UPDATE dbo.refresh_runs SET finished_at = SYSUTCDATETIME(), "
-            "status = 'ok', kev_count = ?, msrc_count = ?, new_count = ?, note = ? "
+            "UPDATE dbo.refresh_runs SET kev_count = ?, msrc_count = ?, new_count = ?, note = ? "
             "WHERE id = ?",
             (len(kev), len(msrc), added, note, run_id),
         )
@@ -600,13 +642,12 @@ def run(started_by, screen_only=False, with_cards=True):
         print(f"  {added} new, {after} advisories in total. Feed problems: "
               f"{', '.join(problems) if problems else 'none'}.")
 
-        # Mark the run complete before the cards: the feeds are saved even
-        # if a later step fails.
+        # The feeds are saved now, whatever happens to a later step.
         print("Matching by CVE and screening against the device catalogue...")
-        screen_and_write(cursor, run_id, started_by, with_cards)
+        code = finish_run(cursor, run_id, screen_and_write(cursor, run_id, started_by, with_cards))
         print(f"Run {run_id} finished.")
-        return 0
-    except Exception as error:
+        return code
+    except (Exception, Stopped) as error:
         traceback.print_exc()
         try:
             cursor.execute(
@@ -617,7 +658,7 @@ def run(started_by, screen_only=False, with_cards=True):
         except Exception:
             pass
         print(f"Run {run_id} failed.")
-        return 1
+        return EXIT_FAILED
     finally:
         conn.close()
 
@@ -625,11 +666,26 @@ def run(started_by, screen_only=False, with_cards=True):
 LOG_PATH = "/tmp/refresh.log"
 
 
+def _log_finished(lines):
+    return any(line.startswith("Not started:")
+               or (line.startswith("Run ") and line.endswith((" finished.", " failed."))) for line in lines)
+
+
 def start_detached(arguments):
     """Start the refresh as a background process inside the container and
     return at once. The operator's exec session can then close (or drop)
     without ending the run. Output goes to LOG_PATH; read it with --log."""
     import subprocess
+
+    # Starting again must not wipe the log of a run that is still writing to it.
+    try:
+        with open(LOG_PATH) as log:
+            busy = not _log_finished(log.read().splitlines())
+        if busy and time.time() - os.path.getmtime(LOG_PATH) < 300:
+            print("Not started: a refresh is still running here. Check it with:  python refresh.py --log")
+            return EXIT_ALREADY_RUNNING
+    except FileNotFoundError:
+        pass
 
     command = [sys.executable, "-u", os.path.abspath(__file__), "--by", arguments.by]
     if arguments.screen_only:
@@ -655,15 +711,14 @@ def show_log(lines=40):
         return 1
     for line in content[-lines:]:
         print(line)
-    finished = any(line.startswith("Run ") and (line.endswith(" finished.") or line.endswith(" failed."))
-                   for line in content)
+    finished = _log_finished(content)
     print("\n[finished]" if finished else "\n[still running: check again in a minute]")
     return 0
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Refresh the advisory feeds.")
-    parser.add_argument("--by", default="operator (command line)",
+    parser.add_argument("--by", default=os.getenv("REFRESH_STARTED_BY", "operator (command line)"),
                         help="Who started this run; stored with the run record.")
     parser.add_argument("--screen-only", action="store_true",
                         help="Skip the download; re-screen what is already stored "
@@ -679,4 +734,8 @@ if __name__ == "__main__":
         sys.exit(show_log())
     if arguments.detach:
         sys.exit(start_detached(arguments))
+    # Show each line at once in the job's log, and close the run properly when
+    # Azure stops the container.
+    sys.stdout.reconfigure(line_buffering=True)
+    signal.signal(signal.SIGTERM, _stop)
     sys.exit(run(arguments.by, arguments.screen_only, not arguments.no_cards))
