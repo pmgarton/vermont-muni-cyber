@@ -244,10 +244,28 @@
     });
     return items;
   }
+  // Above the bulletins: a missing second step at sign-in matters whatever the bulletins say.
+  function drawSigninNote(scores) {
+    var box = document.getElementById("signin-note"), note = cfg.signin_note;
+    if (!box || !note) { return; }
+    box.textContent = "";
+    box.hidden = !scores.some(function (s) { return s.pillar.id === note.pillar && s.level === 0; });
+    if (box.hidden) { return; }
+    var p = el("p", {}, note.text + " ");
+    p.appendChild(el("a", { href: note.url, target: "_blank", rel: "noopener noreferrer" }, note.source + " (opens in a new tab)"));
+    var button = el("button", { type: "button" }, note.button);
+    button.addEventListener("click", function () {
+      var det = results.querySelector('[data-pillar="' + note.pillar + '"]');
+      send("vtmcd:go", { step: 2, focus: !det });
+      if (det) { det.open = true; det.querySelector("summary").focus(); }
+    });
+    box.appendChild(p); box.appendChild(button);
+  }
   function drawResults() {
     var scores = scoreAll();
     var levels = {};
     scores.forEach(function (s) { levels[s.pillar.id] = { level: s.level, status: s.status, name: s.pillar.name }; });
+    drawSigninNote(scores);
     var size = option("size");
     send("vtmcd:levels", { levels: levels, preset: size ? size.preset : "" });
 
@@ -294,7 +312,7 @@
     cfg.phases.forEach(function (ph) {
       results.appendChild(el("h4", {}, ph.name));
       scores.filter(function (s) { return s.pillar.phase === ph.id; }).forEach(function (s) {
-        var det = el("details", { "class": "pillar" });
+        var det = el("details", { "class": "pillar", "data-pillar": s.pillar.id });
         var sum = el("summary");
         sum.appendChild(el("span", { "class": "p-name" }, s.pillar.name));
         sum.appendChild(meter(s));

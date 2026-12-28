@@ -706,9 +706,12 @@ def screen(records, profile, today=None):
     considered = [item for item in merged if in_window(item, cutoffs)]
     results = []
     set_aside = 0
+    unmatched = []      # used in attacks, but in no product of the catalogue
     for item in considered:
         matches = match_catalogue(item, profile)
         if not matches:
+            if is_exploited(item):
+                unmatched.append(item)
             continue
         first = matches[0]
         match = (first["category_id"], first["category_name"],
@@ -759,5 +762,9 @@ def screen(records, profile, today=None):
         "kept": sum(1 for r in results if r["kept"]),
         "cutoff": cutoffs[0],
         "exploited_cutoff": cutoffs[1],
+        "unmatched_exploited": len(unmatched),
+        "unmatched_ransomware": sorted(
+            f"{item['vendor']} {item['product']}"[:60] + f" ({item['cve_id']})"
+            for item in unmatched if item["ransomware_use"] == "Known"),
     }
     return results, cards, counts

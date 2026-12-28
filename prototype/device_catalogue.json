@@ -1,5 +1,5 @@
 {
- "catalogue_version": "device catalogue draft 5 (2026-12-28)",
+ "catalogue_version": "device catalogue draft 6 (2026-12-28)",
  "description": "Kinds of equipment and software a Vermont town office might run, with the makers in each and the rules used to match advisories to them. Generic: not an inventory of any real town. Coverage: 'direct' means the app reads that maker's own security advisories; 'indirect' means it relies on CISA and MS-ISAC.",
  "lookback_days": 45,
  "exploited_lookback_days": 90,
@@ -42,6 +42,12 @@
        ],
        "exclude": [
         "Hyper-V"
+       ]
+      },
+      {
+       "vendor": "Microsoft",
+       "terms": [
+        ".NET Framework"
        ]
       }
      ]
@@ -371,7 +377,8 @@
         "IP Conference Phone",
         "Webex Calling",
         "Emergency Responder",
-        "Unified Contact Center Express"
+        "Unified Contact Center Express",
+        "Expressway"
        ],
        "prefixes": [
         "SPA",
@@ -755,6 +762,16 @@
      "rules": [
       {
        "vendor": "Linksys"
+      }
+     ]
+    },
+    {
+     "id": "mikrotik",
+     "name": "MikroTik",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "MikroTik"
       }
      ]
     },
@@ -1448,6 +1465,13 @@
         "ESG",
         "Email"
        ]
+      },
+      {
+       "vendor": "Barracuda",
+       "terms": [
+        "Email Security Gateway"
+       ],
+       "also_description": true
       }
      ]
     },

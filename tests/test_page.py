@@ -114,6 +114,16 @@ class Page(unittest.TestCase):
         for text in app.SCRIPTS:
             self.assertNotIn("aria-checked", text)     # the browser reports native check boxes itself
 
+    def test_signin_note(self):
+        note = app.PILLARS["signin_note"]
+        self.assertIn(note["pillar"], [p["id"] for p in app.PILLARS["pillars"]])
+        self.assertTrue(note["url"].startswith("https://www.cisa.gov/"))
+        self.assertIn("not about a bulletin", note["text"])
+        with mock.patch.object(app, "CONNECTION_STRING", ""):
+            client = app.app.test_client()
+            self.assertIn('<div id="signin-note" class="note" hidden></div>', client.get("/").get_data(as_text=True))
+            self.assertIn("outside the equipment list are not shown", client.get("/how-it-works").get_data(as_text=True))
+
     def test_nothing_on_the_page_accepts_a_post(self):
         for rule in app.app.url_map.iter_rules():
             self.assertLessEqual(rule.methods, {"GET", "HEAD", "OPTIONS"})

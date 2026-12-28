@@ -808,6 +808,7 @@ def home():
   </section>
   <section id="step-3">
     <h2>Current bulletins</h2>
+    <div id="signin-note" class="note" hidden></div>
     {bulletins_note}
     {panel_html}
     <div id="advanced-view">
@@ -911,7 +912,8 @@ def how_it_works():
   release older than the normal window, only the fixes known to be used in attacks are shown. A vendor or MS-ISAC
   advisory covering several CVEs becomes one notice, and so do flaws with no Microsoft or vendor record that CISA
   added to its catalog on the same day under one product entry. A Hyper-V flaw used in attacks is also shown under
-  Windows.
+  Windows. Flaws in products outside the equipment list are not shown, even when they are used in attacks; each
+  refresh counts them and names those with known ransomware use.
   Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice marked
   "Act now", to other flaws used in attacks and dated inside the normal window, and to the most urgent notice for each kind of equipment and maker, up to a
   budget of about 40 per run. Notices are ranked: known ransomware use or exploitation confirmed

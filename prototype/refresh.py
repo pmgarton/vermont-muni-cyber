@@ -333,6 +333,21 @@ def no_action_rows(records, run_id):
     ]
 
 
+def gap_note(counts, room):
+    """What the equipment list misses, in at most `room` characters: how many
+    flaws used in attacks match no equipment, and which have known ransomware
+    use. As many names as fit; the rest are counted."""
+    text = (f" Flaws used in attacks that match no equipment in the catalogue: {counts['unmatched_exploited']}; "
+            f"known ransomware use: ")
+    names = counts["unmatched_ransomware"]
+    for shown in range(len(names), -1, -1):
+        rest = len(names) - shown
+        listed = ", ".join(names[:shown] + ([f"{rest} {'more' if shown else 'of them'}"] if rest else [])) or "none"
+        if len(text) + len(listed) + 1 <= room:
+            return f"{text}{listed}."
+    return ""
+
+
 def screen_and_save(cursor, run_id):
     """Read every stored advisory, apply the device catalogue and the keep rule,
     and save what was considered. Returns (note, kept_cards, profile_version)."""
@@ -389,6 +404,7 @@ def screen_and_save(cursor, run_id):
         f"writing (budget {profile.get('ai_budget', 40)}); any without AI text are shown "
         f"with their original advisory titles."
     )
+    note += gap_note(counts, 1000 - len(note))      # screening_note holds 1000 characters
     cursor.execute(
         "UPDATE dbo.refresh_runs SET profile_version = ?, screening_note = ?, "
         "matched_count = ?, passed_count = ?, kept_count = ?, cards_count = ? "

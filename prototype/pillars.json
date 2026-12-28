@@ -1067,6 +1067,13 @@
    ]
   }
  ],
+ "signin_note": {
+  "pillar": "mfa",
+  "text": "Ransomware attacks often begin with stolen sign-in details, according to CISA, the federal cybersecurity agency. Your assessment says that a second step at sign-in is missing, or covers only some accounts. This is general advice, not about a bulletin below.",
+  "source": "CISA: Require MFA in Government",
+  "url": "https://www.cisa.gov/audiences/state-local-tribal-and-territorial-government/secure-us-sltt/require-mfa-government",
+  "button": "See what to do about sign-in"
+ },
  "category_pillars": {
   "windows": "patching",
   "office": "patching",
