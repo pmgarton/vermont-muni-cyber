@@ -27,8 +27,8 @@ and nothing here should be relied on for security decisions.
      cybersecurity pillars.
    - **Your next steps:** a level from 0 to 3 for each pillar and up to five
      actions to take first, worked out by fixed rules in the browser.
-   - **Current bulletins:** an easy view (red, yellow and green action items for
-     each kind of equipment) and an advanced view (every bulletin in full).
+   - **Current bulletins:** a Basic view (red, yellow and green action items for
+     each kind of equipment) and an Advanced view (every bulletin in full).
      Viewers can choose the equipment their office uses.
 6. Explains its methods, sources and live checks on a separate page
    (`/how-it-works`).
@@ -66,7 +66,7 @@ the code files is in [docs/Azure_and_Code_Resources.pdf](docs/Azure_and_Code_Res
 - `prototype/pillars.json`: assessment questions, levels, next steps and draft estimates
 - `prototype/static/`: styles and the scripts that run in the viewer's browser, with no network
   requests: `steps.js` (the three steps), `assessment.js` (questions and next steps), `easy.js`
-  (easy view of the bulletins) and `panel.js` (equipment choices and the advanced view)
+  (Basic view of the bulletins) and `panel.js` (equipment choices and the Advanced view)
 - `prototype/feeds.py`: CISA and Microsoft feed readers
 - `prototype/vendor_feeds.py`: Cisco, Fortinet, Palo Alto Networks, MS-ISAC and NVD readers
 - `prototype/screening.py`: matching across sources, the device catalogue, the keep rule and ranking

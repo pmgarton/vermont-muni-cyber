@@ -780,7 +780,7 @@ def home():
     uses. Without it, the {DISPLAY_LIMIT} most urgent bulletins are shown.</p></noscript>
   </details>
   <div id="view-switch" class="switch" role="group" aria-label="Bulletin view" hidden>
-    <button type="button" data-view="easy" aria-pressed="true">Easy view</button>
+    <button type="button" data-view="easy" aria-pressed="true">Basic view</button>
     <button type="button" data-view="advanced" aria-pressed="false">Advanced view</button>
   </div>
   <div id="easy-view" hidden></div>
@@ -871,11 +871,11 @@ def how_it_works():
   week, then the State's order of phases. Each step moves one pillar up one level.</p>
   <p class="small">Drafts, to be confirmed with the State:</p>
   <ul class="small">{drafts}</ul>
-  <h2>The easy view of the bulletins</h2>
+  <h2>The Basic view of the bulletins</h2>
   <p class="tech">Fixed rules (<code>static/easy.js</code>). Bulletins are combined into one item for each kind of
   equipment and maker, and each bulletin is counted once. Red: known ransomware use, or Microsoft or the vendor
   confirms attacks. Yellow: in the CISA catalog of exploited flaws, or rated serious with no attacks reported.
-  Green: no bulletin for that kind of equipment. The advanced view lists every bulletin.</p>
+  Green: no bulletin for that kind of equipment. The Advanced view lists every bulletin.</p>
   <h2>The bulletins</h2>
   <p class="tech">Each AI-written notice comes from one request to <code>{escape(MODEL_DEPLOYMENT or 'the model')}</code> in
   Microsoft Foundry (Anthropic Messages API, Data Zone Standard US deployment), made by the refresh, never by

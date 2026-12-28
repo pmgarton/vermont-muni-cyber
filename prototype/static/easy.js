@@ -1,4 +1,4 @@
-/* Easy view of the bulletins: one red, yellow or green item for each kind of
+/* Basic view of the bulletins ("easy" in the code): one red, yellow or green item for each kind of
    equipment and maker, built by fixed rules from the bulletins already on the
    page. The advanced view is the full list. No network requests. */
 (function () {
@@ -141,7 +141,7 @@
         green.appendChild(el("p", { "class": "small" }, "This is not a guarantee. Keep automatic updates on."));
       }
       if (last.handled) {
-        green.appendChild(el("p", { "class": "small" }, "Microsoft has also fixed " + last.handled + " item" + (last.handled === 1 ? "" : "s") + " on its own side. The advanced view lists them."));
+        green.appendChild(el("p", { "class": "small" }, "Microsoft has also fixed " + last.handled + " item" + (last.handled === 1 ? "" : "s") + " on its own side. The Advanced view lists them."));
       }
       easy.appendChild(green);
     }
