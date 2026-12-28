@@ -164,6 +164,7 @@ _EXPLOITED_TEXT = re.compile(
     r"|\b(?:has been|have been|was|were) (?:actively )?exploited by (?:[\w-]+ ){0,2}" + _ATTACKERS + r"\b"
     r"|\bconfirmed (?:(?:active|limited|successful|ongoing) ){0,2}exploitation\b"
     r"|\bconfirmed (?:that )?(?:this|these|the|CVE-[\d-]+)(?: (?!not\b)[\w-]+){0,3} (?:was|were|has been|have been) exploited\b"
+    r"|\bknown to (?:be|have been) (?:actively )?exploited\b"
     r"|\bobserved (?:exploit attempts|exploitation|threat activity exploiting)\b"
     r"|\bobserved (?:this|these|it) to be exploited\b|\bexploited in (?:the wild|attacks)\b"
     r"|\bunder active exploitation\b|\bbeing (?:actively )?exploited\b|\bactively exploit(?:ed|ing)\b",
@@ -298,6 +299,15 @@ def parse_csaf(document, source, vendor, url=""):
     return records
 
 
+def _reach_note(dates, cutoff):
+    """Says so when a source's list, which holds only its newest entries, does
+    not go back to the cutoff. Not a feed problem: a limit of the source."""
+    oldest = min((d for d in dates if d), default="")
+    if not cutoff or not oldest or oldest <= cutoff:
+        return ""
+    return f"; the source's list goes back only to {oldest}, not to {cutoff}"
+
+
 def parse_cisco_index(xml):
     """Cisco's CSAF index (RSS) to a list of (advisory_id, csaf_url, date)."""
     entries = []
@@ -331,6 +341,7 @@ def load_cisco(cutoff=""):
             failures += 1
         time.sleep(PAUSE_SECONDS[SOURCE_CISCO])
     note = f"{len(entries)} in index, {len(recent)} recent read{_skipped_note(skipped)}"
+    note += _reach_note([e[2] for e in entries], cutoff)
     if unclear:
         note += f"; attacks reported without naming the CVE: {', '.join(unclear)}"
     if failures:
@@ -417,6 +428,9 @@ def load_fortinet(cutoff=""):
         records_recent.append(record)
     note = (f"{len(records)} items, {len(records_recent)} recent records, {looked_up} CSAF files read"
             f"{_skipped_note(skipped)}")
+    # The feed is a list of the newest updates, so a revision date counts here.
+    note += _reach_note([max(r["date_published"], r["reference_notes"].replace("Revised: ", ""))
+                         for r in records], cutoff)
     if failures:
         note += f", {failures} could not be read"
     return records_recent, note, not skipped
@@ -492,7 +506,8 @@ def load_paloalto(cutoff="", also=()):
     """Returns (records, note, complete). also: Palo Alto Networks CVEs in the
     CISA catalog, read even when the feed (25 newest items) no longer lists
     them. When a CVE record cannot be read, the feed's own details are used."""
-    listed = [r for r in parse_paloalto_rss(fetch_text(PALOALTO_URL)) if _recent(r["date_published"], cutoff)]
+    feed = parse_paloalto_rss(fetch_text(PALOALTO_URL))
+    listed = [r for r in feed if _recent(r["date_published"], cutoff)]
     by_id = {r["cve_id"]: r for r in listed}
     wanted, skipped = _limited([c for c in dict.fromkeys([*also, *by_id]) if _CVE.fullmatch(c)])
     details, read, failures = {}, 0, 0
@@ -513,6 +528,7 @@ def load_paloalto(cutoff="", also=()):
     records += [record for cve, record in details.items() if cve not in by_id]
     note = (f"{len(listed)} recent items in the feed, {read} CVE records read, {len(details)} assigned by "
             f"Palo Alto Networks{_skipped_note(skipped)}")
+    note += _reach_note([r["date_published"] for r in feed], cutoff)
     if failures:
         note += f", {failures} could not be read"
     return records, note, not skipped
@@ -585,8 +601,8 @@ def msisac_records(entry, details):
 
 def load_msisac(cutoff=""):
     """Returns (records, note, complete)."""
-    entries, skipped = _limited(
-        [e for e in parse_msisac_rss(fetch_text(MSISAC_URL)) if _recent(e["date"], cutoff)])
+    feed = parse_msisac_rss(fetch_text(MSISAC_URL))
+    entries, skipped = _limited([e for e in feed if _recent(e["date"], cutoff)])
     records, failures = [], 0
     pause = PAUSE_SECONDS[SOURCE_MSISAC]
     print(f"    {len(entries)} MS-ISAC pages to read, {pause:.0f} s apart as the site asks: about "
@@ -602,6 +618,7 @@ def load_msisac(cutoff=""):
             details = {"cves": [], "risk_small": "", "risk_large": ""}
         records.extend(msisac_records(entry, details))
     note = f"{len(entries)} recent advisories read, {len(records)} records{_skipped_note(skipped)}"
+    note += _reach_note([e["date"] for e in feed], cutoff)
     if failures:
         note += f", {failures} pages could not be read"
     return records, note, not skipped

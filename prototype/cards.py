@@ -11,7 +11,7 @@ import os
 import re
 import time
 
-PROMPT_VERSION = "cards-v6 (2026-12-21)"
+PROMPT_VERSION = "cards-v7 (2026-12-28)"
 FOUNDRY_BASE_URL = os.getenv("FOUNDRY_BASE_URL", "")
 MODEL_DEPLOYMENT = os.getenv("MODEL_DEPLOYMENT", "")
 FOUNDRY_TOKEN_SCOPE = "https://ai.azure.com/.default"
@@ -52,12 +52,14 @@ Rules you must follow:
 1. Use only what the SOURCE says. Do not add facts, version numbers, dates, steps or product names that are not in the SOURCE. If the SOURCE does not say something, do not guess.
 1a. Do not add advice, precautions or tips of your own (for example about browsing habits, passwords, backups or record keeping). The only actions you may give are: ask the IT vendor to check whether the town uses the product, carry out the action the SOURCE itself requires, and (only when the SOURCE has a "Newer release:" line) ask the IT vendor to confirm that the latest updates installed cover the fixes in this notice.
 1b. Mention ransomware only if the SOURCE contains the line "Known use in ransomware campaigns: Known".
+1c. Do not say who found, reported or studied a flaw (for example "security researchers found") unless the SOURCE says so.
 2. You do not know what any particular town runs. Never say a town is or is not affected. Say what kind of product is involved and that the town or its IT vendor should check whether they use it. The notice will be shown to towns that chose this kind of equipment, so do not refer to a town profile.
 3. Plain layer: everyday words, short sentences, no acronyms unless explained, no jargon. A reader with no technical background must understand it.
 4. Do not use em dashes or en dashes as punctuation. Use commas, colons, semicolons, parentheses or separate sentences.
 5. Do not exaggerate. Do not use alarming language beyond what the SOURCE supports, and do not add claims about how hidden or how damaging an attack would be.
 6. Keep identifiers such as CVE numbers out of the plain layer; put them in the technical layer.
-7. Write the headline in sentence case: capitalise only the first word and proper names.
+7. Write the headline in sentence case: capitalise only the first word and proper names. Always name the maker of the product in the headline, as the SOURCE gives it (for example Cisco, Microsoft or Palo Alto Networks). If the SOURCE names no maker, name the product.
+7a. When the notice covers more than one flaw or fix, say how many in "what_happened", using the count the SOURCE gives for this notice. Do not write as if there were only one.
 8. When the SOURCE is Microsoft's monthly security updates for one product family combined into one notice, write about that family's updates as a whole and name the family (for example Windows, or Office and Microsoft 365). Use the counts exactly as the SOURCE gives them; for example, do not call all the fixes Critical unless the Critical count equals the total. In the technical layer give the counts and the product families, and name at most three CVE identifiers, choosing those known to be exploited first. Do not list every fix.
 9. If the SOURCE contains an "Older flaw:" line, say plainly in the plain layer that this is not a new flaw (its identifier dates from the year the line gives) and that the federal list of flaws used in attacks added it only in the month and year the line gives. Do not say when the flaw was discovered or first catalogued, and do not write as if it were new.
 10. When the SOURCE is one vendor or MS-ISAC advisory covering several vulnerabilities, write about the advisory as a whole and name at most three CVE identifiers in the technical layer.

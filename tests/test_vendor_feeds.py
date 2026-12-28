@@ -72,6 +72,33 @@ class FileLimit(unittest.TestCase):
         self.assertNotIn("SKIPPED", note)
 
 
+class Reach(unittest.TestCase):
+    """A source lists only its newest entries; the note says when that is not enough."""
+    ITEM = ("<item><title>{0}</title><link>https://example.org/{0}</link><pubDate>{1}</pubDate>"
+            "<description>CVE-2026-1001</description></item>")
+
+    def notes(self, oldest):
+        item = self.ITEM.format
+        feeds = {vf.CISCO_INDEX_URL: item("cisco-sa-1", oldest) + item("cisco-sa-2", "2026-12-20"),
+                 vf.FORTINET_URL: item("A", oldest) + item("B", "2026-12-20"),
+                 vf.PALOALTO_URL: pan_rss(("PAN-SA-1", "A", "HIGH", oldest), ("PAN-SA-2", "B", "HIGH", "2026-12-20")),
+                 vf.MSISAC_URL: item("a_2026-100", oldest) + item("b_2026-101", "2026-12-20")}
+        with mock.patch.object(vf, "fetch_text", lambda url, **k: feeds.get(url, "OVERVIEW")), \
+                mock.patch.object(vf, "fetch_json", lambda url, **k: csaf(["CVE-2026-1001"], "")), \
+                mock.patch.object(vf.time, "sleep", lambda s: None), mock.patch("builtins.print"):
+            return [load("2026-09-29")[1:] for load in
+                    (vf.load_cisco, vf.load_fortinet, vf.load_paloalto, vf.load_msisac)]
+
+    def test_short_list_is_stated_but_is_not_a_problem(self):
+        for note, complete in self.notes("2026-10-07"):
+            self.assertIn("goes back only to 2026-10-07, not to 2026-09-29", note)
+            self.assertTrue(complete)
+
+    def test_long_enough_list(self):
+        for note, _ in self.notes("2026-09-28") + self.notes("2026-09-29"):
+            self.assertNotIn("goes back", note)
+
+
 class Pauses(unittest.TestCase):
     def test_ms_isac_waits_as_its_site_asks(self):
         feed = "".join(f"<item><title>Flaws in A Could Allow B</title><pubDate>2026-12-20</pubDate>"
