@@ -89,7 +89,8 @@ class Catalogue(unittest.TestCase):
         found = {b["members"][0]["cve_id"]: b for b in screen(records)[1]}
         text = cards.build_source_text(found["CVE-2026-1"])
         self.assertTrue(text.endswith("Who looks after this product: whoever runs the town website. Wherever your "
-                                      "instructions say the IT vendor, write this instead."))
+                                      "instructions say the IT vendor, write this instead. Do not say how common "
+                                      "this product is, for example that many towns or websites use it."))
         self.assertNotIn("Who looks after", cards.build_source_text(found["CVE-2026-2"]))
         for tags in ([("website", "drupal"), ("windows", "microsoft-windows")], [("gone", "x")], []):
             self.assertEqual(screening.own_reader(tags, CATALOGUE), "")

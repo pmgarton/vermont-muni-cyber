@@ -164,7 +164,8 @@ def build_source_text(card):
     text = _advisory_text(card)
     if card.get("who"):
         text += (f"\n\nWho looks after this product: {card['who']}. Wherever your instructions say the IT vendor, "
-                 "write this instead.")
+                 "write this instead. Do not say how common this product is, for example that many towns or "
+                 "websites use it.")
     return text
 
 
