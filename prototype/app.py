@@ -438,7 +438,7 @@ def _handled_html(ok, rows):
     )
     noun = "item" if len(rows) == 1 else "items"
     return f"""
-  <details class="handled">
+  <details class="handled" data-count="{len(rows)}">
     <summary>No action needed: {len(rows)} {noun} Microsoft has fixed on its side (show)</summary>
     <p class="small">Microsoft applies these fixes to its own online services, so there is nothing for a
     town to install. They are listed for completeness, in Microsoft's own words; no AI text is used here.
@@ -465,23 +465,46 @@ def _load_catalogue():
 CATALOGUE = _load_catalogue()
 
 
-def _load_script():
+def _load_static(name):
     try:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "panel.js")
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", name)
         with open(path, encoding="utf-8") as handle:
             return handle.read()
     except Exception:
-        app.logger.exception("Panel script could not be read")
+        app.logger.exception("Static file %s could not be read", name)
         return ""
 
 
-# The selection panel's script, inlined into the page. It filters the notices
-# already on the page; it makes no network requests.
-PANEL_SCRIPT = _load_script()
-_SCRIPT_HASH = base64.b64encode(hashlib.sha256(PANEL_SCRIPT.encode("utf-8")).digest()).decode("ascii")
+def _load_pillars():
+    """The assessment content: pillars, questions, levels and next steps.
+    Never raises."""
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pillars.json")
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except Exception:
+        app.logger.exception("Assessment content could not be read")
+        return {}
+
+
+PILLARS = _load_pillars()
+STYLE = _load_static("style.css")
+
+# The page's scripts, inlined in this order. They work on what is already on
+# the page and make no network requests. The easy view listens for the panel,
+# and both listen for the assessment, so the assessment comes last.
+SCRIPT_NAMES = ["steps.js", "easy.js", "panel.js", "assessment.js"]
+SCRIPTS = [text for text in (_load_static(name) for name in SCRIPT_NAMES) if text]
+
+
+def _script_hash(text):
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
+    return f"'sha256-{base64.b64encode(digest).decode('ascii')}'"
+
+
 CONTENT_SECURITY_POLICY = (
     "default-src 'none'; "
-    f"script-src 'sha256-{_SCRIPT_HASH}'; "
+    f"script-src {' '.join(_script_hash(text) for text in SCRIPTS) or chr(39) + 'none' + chr(39)}; "
     "style-src 'unsafe-inline'; "
     "img-src 'self'; "
     "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
@@ -490,8 +513,8 @@ CONTENT_SECURITY_POLICY = (
 
 @app.after_request
 def _security_headers(response):
-    """The page's only script is the panel, allowed by its hash; it may not
-    connect anywhere or submit forms."""
+    """Only the page's own scripts may run, each allowed by its hash; the page
+    may not connect anywhere or submit forms."""
     response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -519,6 +542,17 @@ def _panel_data(run_catalogue=""):
     return json.dumps(data, ensure_ascii=True).replace("</", "<\\/")
 
 
+def _embedded_json(data):
+    """JSON that is safe inside a <script type="application/json"> element."""
+    return json.dumps(data, ensure_ascii=True).replace("</", "<\\/")
+
+
+def _tier(urgency):
+    """2: attackers are using it now; 1: used in attacks; 0: rated serious."""
+    text = str(urgency)
+    return 2 if text.startswith("Act now") else 1 if text.startswith("Check this week") else 0
+
+
 def _tag_label(category_id, maker_id):
     return (f"{CATEGORY_NAMES.get(category_id, category_id)}: "
             f"{MAKER_NAMES.get((category_id, maker_id), maker_id)}")
@@ -544,7 +578,7 @@ def _card_html(card):
       possible notices this period by urgency, then date, then severity score.</p>
     </details>"""
     attributes = (f'class="card {urgent}" data-tags="{escape(data_tags)}" data-rank="{int(card["rank"])}" '
-                  f'data-ai="{1 if card["headline"] else 0}"{hidden}')
+                  f'data-tier="{_tier(card["urgency"])}" data-ai="{1 if card["headline"] else 0}"{hidden}')
     if not card["headline"]:
         reason = ("The AI text for this notice could not be produced in this run."
                   if card["in_ai_budget"] else
@@ -630,136 +664,150 @@ def read_model_check(state):
         return False, "No model check is stored yet (sql/006_catalogue_tags.sql adds it).", "", ""
 
 
-@app.route("/")
-def home():
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    ok, message, rows = read_database()
-    table = ""
-    if rows:
-        body = "".join(
-            "<tr>" + "".join(f"<td>{escape(str(value))}</td>" for value in row) + "</tr>"
-            for row in rows
-        )
-        table = (
-            "<table><thead><tr><th>ID</th><th>Created (UTC)</th><th>Source</th>"
-            f"<th>Note</th></tr></thead><tbody>{body}</tbody></table>"
-        )
-    status_class = "ok" if ok else "warn"
-    waking = bool(CONNECTION_STRING) and not ok
-    refresh_tag = '<meta http-equiv="refresh" content="20">' if waking else ""
-    waking_note = (
-        '<p class="warn"><strong>Waking up.</strong> The database pauses when idle and is starting '
-        'again. This page will reload itself in 20 seconds; the notices will appear then.</p>'
-        if waking else ""
-    )
-    feeds_ok, feeds_message, feed_summary, feed_recent = read_feeds()
-    feeds_class = "ok" if feeds_ok else "warn"
-    summary_table = _table(
-        ["Source", "Records stored", "Reported exploited", "Ratings", "Newest"],
-        feed_summary,
-    )
-    recent_table = _table(
-        ["Added to CISA catalog", "CVE", "Vendor", "Product"], feed_recent
-    )
-    recent_heading = (
-        '<p class="small">Most recent additions to the CISA catalog:</p>'
-        if recent_table else ""
-    )
-    state = published_state()
-    screen_ok, screen_message, screen_rows = read_screening(state)
-    screen_class = "ok" if screen_ok else "warn"
-    screen_table = _table(
-        ["Rank", "Item", "Kinds of equipment", "Why kept", "Newest date"],
-        screen_rows,
-    )
-    cards_ok, cards_message, card_rows, run_catalogue = read_cards(state)
-    cards_class = "ok" if cards_ok else "warn"
-    cards_html = "".join(_card_html(card) for card in card_rows)
-    panel_html = ""
-    if card_rows and PANEL_SCRIPT and CATALOGUE.get("categories") and CATALOGUE.get("presets"):
-        panel_html = f"""
-  <section id="choose" class="panel" hidden aria-labelledby="choose-heading">
-    <h2 id="choose-heading">Choose your equipment</h2>
-    <p class="small">Pick a starting point, then tick the kinds of equipment your office uses. Open
-    "Makers" under a kind to narrow it to the makers you have. The notices below change to match.</p>
-  </section>
-  <noscript><p class="small">With JavaScript turned on you can choose the kinds of equipment your office
-  uses. Without it, the {DISPLAY_LIMIT} most urgent notices are shown.</p></noscript>
-  <script type="application/json" id="panel-data">{_panel_data(run_catalogue)}</script>"""
-        panel_script = f"<script>{PANEL_SCRIPT}</script>"
-    else:
-        panel_script = ""
-    handled_html = _handled_html(*read_ms_handled(state))
-    model_ok, model_message, model_detail, model_question = read_model_check(state)
-    model_class = "ok" if model_ok else "warn"
-    page = f"""<!doctype html>
+def _shell(title, body, head=""):
+    return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Municipal Cybersecurity Dashboard (prototype)</title>
-  {refresh_tag}
+  <title>{escape(title)}</title>
+  {head}
   <style>
-    body {{ font-family: system-ui, sans-serif; max-width: 980px; margin: 3rem auto; padding: 0 1rem; color: #1f2933; }}
-    h1 {{ color: #1F3A5F; font-size: 1.6rem; }}
-    h2 {{ color: #1F3A5F; font-size: 1.1rem; margin-top: 2rem; }}
-    .note {{ background: #EEF3F8; border-left: 4px solid #1F3A5F; padding: .75rem 1rem; }}
-    .ok {{ background: #E6F2F1; border-left: 4px solid #2E7D7A; padding: .6rem 1rem; }}
-    .warn {{ background: #FFF4DC; border-left: 4px solid #B7791F; padding: .6rem 1rem; }}
-    table {{ border-collapse: collapse; width: 100%; margin-top: 1rem; font-size: .9rem; }}
-    th, td {{ border: 1px solid #C9D3DE; padding: .35rem .5rem; text-align: left; }}
-    th {{ background: #1F3A5F; color: #fff; }}
-    .small {{ color: #5A6472; font-size: .85rem; }}
-    .tech {{ color: #3A4654; font-size: .88rem; border-left: 3px solid #C9D3DE; padding: .1rem 0 .1rem .8rem; }}
-    code {{ background: #F4F6F8; padding: 0 .2rem; font-size: .85em; }}
-    .card {{ border: 1px solid #C9D3DE; border-left: 6px solid #2E7D7A; border-radius: 4px;
-             padding: .25rem 1.1rem .5rem; margin: 1rem 0; background: #fff; }}
-    .card.urgent {{ border-left-color: #B7791F; }}
-    .card h3 {{ margin: .2rem 0 .6rem; color: #1F3A5F; font-size: 1.15rem; }}
-    .card .urgency {{ font-size: .8rem; font-weight: 600; text-transform: uppercase;
-                      letter-spacing: .03em; color: #2E7D7A; margin: .6rem 0 0; }}
-    .card.urgent .urgency {{ color: #8A5A12; }}
-    details {{ margin: .5rem 0; }}
-    details.handled {{ border: 1px solid #C9D3DE; border-left: 6px solid #8795A6; border-radius: 4px;
-                       background: #F4F6F8; padding: .5rem 1.1rem; margin: 1rem 0; }}
-    details.handled summary {{ color: #3A4654; }}
-    details.handled table {{ background: #fff; }}
-    summary {{ cursor: pointer; color: #1F3A5F; font-weight: 600; }}
-    pre {{ white-space: pre-wrap; word-wrap: break-word; background: #F4F6F8;
-           border: 1px solid #C9D3DE; padding: .75rem; font-size: .82rem; }}
-    footer {{ margin-top: 2rem; color: #5A6472; font-size: .85rem; }}
-    .panel {{ border: 1px solid #C9D3DE; border-radius: 4px; background: #F7F9FB; padding: .25rem 1.1rem 1rem; margin: 1rem 0; }}
-    .panel fieldset {{ border: 0; padding: 0; margin: .8rem 0; }}
-    .panel legend {{ font-weight: 600; color: #1F3A5F; margin-bottom: .4rem; }}
-    .presets {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .5rem; }}
-    .preset {{ border: 1px solid #C9D3DE; border-radius: 4px; background: #fff; padding: .4rem .6rem; }}
-    .cats {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: .3rem 1rem; }}
-    .cat label {{ font-weight: 600; }}
-    .makers summary {{ font-weight: 400; font-size: .85rem; }}
-    .maker {{ display: block; font-weight: 400 !important; font-size: .9rem; margin-left: 1.2rem; }}
-    .block {{ display: block; }}
-    .actions {{ display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; margin: .8rem 0 .3rem; }}
-    .panel button, button.more {{ font: inherit; padding: .35rem .8rem; border: 1px solid #1F3A5F; border-radius: 4px;
-                                 background: #fff; color: #1F3A5F; cursor: pointer; }}
-    .panel button:focus-visible, button.more:focus-visible, .panel input:focus-visible {{ outline: 3px solid #B7791F; outline-offset: 2px; }}
-    .copy-area {{ width: 100%; min-height: 8rem; margin-top: .5rem; }}
-    details.why {{ margin: .3rem 0; }}
-    details.why summary {{ font-weight: 400; font-size: .85rem; }}
+{STYLE}
   </style>
 </head>
 <body>
-  <h1>Municipal Cybersecurity Dashboard</h1>
-  <p class="note"><strong>Prototype.</strong> The app pulls public security feeds (CISA, Microsoft,
-  three firewall vendors and MS-ISAC) into Azure SQL Database, matches them by CVE, matches each to the kinds of equipment and makers it names in a generic device catalogue, and asks an AI model to
-  rewrite the kept items in plain language. The catalogue is generic; it does not describe any real
-  town. Everything on this page is live output.</p>
+{body}
+</body>
+</html>"""
+
+
+@app.route("/")
+def home():
+    """Three steps on one page: assessment, next steps, bulletins. The first
+    two need no database, so they work while it wakes."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    ok, _message, _rows = read_database()
+    waking = bool(CONNECTION_STRING) and not ok
+    # While the database wakes, skip the other reads so the page loads sooner.
+    state = ("error", None) if waking else published_state()
+    cards_ok, cards_message, card_rows, run_catalogue = read_cards(state)
+    cards_html = "".join(_card_html(card) for card in card_rows)
+    handled_html = "" if waking else _handled_html(*read_ms_handled(state))
+    if waking:
+        bulletins_note = (
+            '<div class="warn" id="waking"><p><strong>The bulletins are waking up.</strong> The database '
+            'pauses when idle. Reload in about 20 seconds to see them. The assessment works now; answers '
+            'you have not chosen to remember are lost when the page reloads.</p>'
+            '<button type="button" id="waking-reload" hidden>Reload now</button></div>')
+    else:
+        bulletins_note = "" if cards_ok else f'<p class="warn">{escape(cards_message)}</p>'
+    panel_html = ""
+    if card_rows and SCRIPTS and CATALOGUE.get("categories") and CATALOGUE.get("presets"):
+        panel_html = f"""
+  <details id="choose-wrap" class="panel">
+    <summary>Choose your equipment</summary>
+    <section id="choose" hidden aria-label="Choose your equipment">
+      <p class="small">Pick a starting point, then tick the kinds of equipment your office uses. Open
+      "Makers" under a kind to narrow it to the makers you have. The bulletins below change to match.</p>
+    </section>
+    <noscript><p class="small">With JavaScript turned on you can choose the kinds of equipment your office
+    uses. Without it, the {DISPLAY_LIMIT} most urgent bulletins are shown.</p></noscript>
+  </details>
+  <div id="view-switch" class="switch" role="group" aria-label="Bulletin view" hidden>
+    <button type="button" data-view="easy" aria-pressed="true">Easy view</button>
+    <button type="button" data-view="advanced" aria-pressed="false">Advanced view</button>
+  </div>
+  <div id="easy-view" hidden></div>
+  <script type="application/json" id="panel-data">{_panel_data(run_catalogue)}</script>"""
+    scripts = "".join(f"<script>{text}</script>\n" for text in SCRIPTS)
+    body = f"""  <h1>Municipal Cybersecurity Dashboard</h1>
+  <p class="note intro"><strong>Prototype.</strong> Find out where your town stands on cybersecurity, what to do
+  first, and which current warnings may matter to you. Questions, next steps and estimates are drafts. This is
+  not an official State of Vermont service. <a href="/how-it-works">How this works</a></p>
+  <nav id="steps" class="steps" aria-label="Steps" hidden>
+    <button type="button" data-step="1">1. Assessment</button>
+    <button type="button" data-step="2">2. Your next steps</button>
+    <button type="button" data-step="3">3. Current bulletins</button>
+  </nav>
+  <section id="step-1">
+    <h2>Assessment</h2>
+    <p>About 20 questions, 10 to 15 minutes. Pick the answer closest to how things are today. "I'm not sure" is
+    a useful answer: it becomes a question for your IT provider.</p>
+    <noscript><p class="warn">The assessment needs JavaScript, because your answers stay in your browser.</p></noscript>
+    <div id="assessment" hidden></div>
+  </section>
+  <section id="step-2">
+    <h2>Your next steps</h2>
+    <div id="results" hidden></div>
+  </section>
+  <section id="step-3">
+    <h2>Current bulletins</h2>
+    {bulletins_note}
+    {panel_html}
+    <div id="advanced-view">
+      {f'<p class="small">{escape(cards_message)}</p>' if cards_ok else ""}
+      <div id="panel-status"></div>
+      <div id="advanced-tools" class="actions"></div>
+      <div id="notice-list">
+      {cards_html}
+      </div>
+      {handled_html}
+    </div>
+  </section>
+  <script type="application/json" id="assessment-data">{_embedded_json(PILLARS)}</script>
+  <footer>Page generated {now}. <a href="/how-it-works">How this works</a></footer>
+  {scripts}"""
+    head = '<noscript><meta http-equiv="refresh" content="20"></noscript>' if waking else ""
+    return _clean_page(_shell("Municipal Cybersecurity Dashboard (prototype)", body, head))
+
+
+@app.route("/how-it-works")
+def how_it_works():
+    """The methods, sources and live checks, for technical readers."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    ok, message, rows = read_database()
+    table = _table(["ID", "Created (UTC)", "Source", "Note"], rows)
+    status_class = "ok" if ok else "warn"
+    waking = bool(CONNECTION_STRING) and not ok
+    state = ("error", None) if waking else published_state()
+    feeds_ok, feeds_message, feed_summary, feed_recent = (
+        (False, "The database is waking up. Reload in about 20 seconds.", [], []) if waking else read_feeds())
+    feeds_class = "ok" if feeds_ok else "warn"
+    summary_table = _table(["Source", "Records stored", "Reported exploited", "Ratings", "Newest"], feed_summary)
+    recent_table = _table(["Added to CISA catalog", "CVE", "Vendor", "Product"], feed_recent)
+    recent_heading = '<p class="small">Most recent additions to the CISA catalog:</p>' if recent_table else ""
+    screen_ok, screen_message, screen_rows = read_screening(state)
+    screen_class = "ok" if screen_ok else "warn"
+    screen_table = _table(["Rank", "Item", "Kinds of equipment", "Why kept", "Newest date"], screen_rows)
+    model_ok, model_message, model_detail, model_question = read_model_check(state)
+    model_class = "ok" if model_ok else "warn"
+    drafts = "".join(f"<li>{escape(item)}</li>" for item in PILLARS.get("drafts", []))
+    body = f"""  <p><a href="/">Back to the dashboard</a></p>
+  <h1>How this works</h1>
+  <p class="note"><strong>Prototype.</strong> The app pulls public security feeds (CISA, Microsoft, three
+  firewall vendors and MS-ISAC) into Azure SQL Database, matches them to a generic device catalogue, and asks an
+  AI model to rewrite the kept items in plain language. It holds no information about any real town.</p>
   <p class="tech"><strong>Architecture.</strong> A Python (Flask, gunicorn) app in a container on Azure
   Container Apps, scaled to zero when idle; the image is built in Azure Container Registry. Data is in
   Azure SQL Database and the model is deployed in Microsoft Foundry. The app reaches both with its
   system-assigned managed identity, so there are no passwords, keys or connection secrets in the code,
   the image or the configuration. The first load after an idle period can take up to a minute.</p>
-  {waking_note}
-  <h2>This period's notices</h2>
+  <h2>The assessment and next steps</h2>
+  <p class="tech">Fixed rules in the viewer's browser (<code>static/assessment.js</code>), no AI and no network
+  requests. The questions follow the State's 14 cybersecurity pillars and their Level 0 to 3 descriptions
+  (<code>pillars.json</code>, {escape(PILLARS.get("version", "not loaded"))}). Each answer allows a pillar up to a
+  certain level, and the pillar takes the lowest level any of its answers allows. "I'm not sure" leaves the pillar
+  not confirmed. The first steps shown are those at Level 0, led by the five the State's FAQ suggests for the first
+  week, then the State's order of phases. Each step moves one pillar up one level.</p>
+  <p class="small">Drafts, to be confirmed with the State:</p>
+  <ul class="small">{drafts}</ul>
+  <h2>The easy view of the bulletins</h2>
+  <p class="tech">Fixed rules (<code>static/easy.js</code>). Bulletins are combined into one item for each kind of
+  equipment and maker, and each bulletin is counted once. Red: known ransomware use, or Microsoft or the vendor
+  confirms attacks. Yellow: in the CISA catalog of exploited flaws, or rated serious with no attacks reported.
+  Green: no bulletin for that kind of equipment. The advanced view lists every bulletin.</p>
+  <h2>The bulletins</h2>
   <p class="tech">Each AI-written notice comes from one request to <code>{escape(MODEL_DEPLOYMENT or 'the model')}</code> in
   Microsoft Foundry (Anthropic Messages API, Data Zone Standard US deployment), made by the refresh, never by
   this page; a reply that is not valid JSON is retried once. The model is given only the advisory text and
@@ -768,14 +816,8 @@ def home():
   changes; rank, urgency and links are worked out afresh each run, and the page shows the exact text version
   recorded for the latest complete run. A notice without AI text shows its original advisory title. Every
   possible notice is sent with the page, tagged with the kinds of equipment and makers it concerns, and the
-  panel below filters them in your browser: your choices are never sent to the server.</p>
-  <p class="{cards_class}">{escape(cards_message)}</p>
-  {panel_html}
-  <div id="notice-list">
-  {cards_html}
-  </div>
-  {handled_html}
-  <p class="tech">The collapsed list above is read straight from <code>dbo.advisories</code>: every
+  equipment panel filters them in your browser: your choices are never sent to the server.</p>
+  <p class="tech">The "No action needed" list is read straight from <code>dbo.advisories</code>: every
   Microsoft-issued CVE whose CVRF record carries "Customer Action Required: No". The screening sets these
   aside unless the CVE is also in the CISA catalog.</p>
   <h2>How these were chosen</h2>
@@ -799,7 +841,7 @@ def home():
   highest severity score, within each group.</p>
   <p class="{screen_class}">{escape(screen_message)}</p>
   <p class="small">The table shows the {DISPLAY_LIMIT} most urgent notices across all equipment, before any
-  choices in the panel above.</p>
+  choices of equipment.</p>
   {screen_table}
   <h2>Advisory feeds</h2>
   <p class="tech"><code>refresh.py</code> downloads the CISA Known Exploited Vulnerabilities JSON catalog,
@@ -830,11 +872,8 @@ def home():
   <p class="small">Question sent: {escape(model_question)}</p>
   <p class="{model_class}">{escape(model_message)}</p>
   <p class="small">{escape(model_detail)}</p>
-  <footer>Page generated {now}.</footer>
-  {panel_script}
-</body>
-</html>"""
-    return _clean_page(page)
+  <footer>Page generated {now}.</footer>"""
+    return _clean_page(_shell("How this works: Municipal Cybersecurity Dashboard (prototype)", body))
 
 
 @app.route("/record/<int:record_id>")

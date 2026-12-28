@@ -19,11 +19,20 @@ and nothing here should be relied on for security decisions.
    product family.
 4. Asks a language model to write each kept item as a plain-language notice with a
    technical section for the town's IT vendor. Every model request is stored.
-5. Shows the notices, the screening decisions and the feed status on one page. A
-   viewer chooses a starting point (essentials, or a small, medium or large town)
-   and the kinds of equipment and makers their office uses; the page filters the
-   notices in the browser. Choices are never sent to the server and are stored in
-   the browser only if the viewer asks.
+5. Shows one page with three steps:
+   - **Assessment:** about 20 plain-language questions based on the State's 14
+     cybersecurity pillars.
+   - **Your next steps:** a level from 0 to 3 for each pillar and up to five
+     actions to take first, worked out by fixed rules in the browser.
+   - **Current bulletins:** an easy view (red, yellow and green action items for
+     each kind of equipment) and an advanced view (every bulletin in full).
+     Viewers can choose the equipment their office uses.
+6. Explains its methods, sources and live checks on a separate page
+   (`/how-it-works`).
+
+Assessment answers and equipment choices are never sent to the server. They are
+stored in the browser only if the viewer asks. The questions, level mapping and
+effort estimates are drafts that the State has not confirmed.
 
 Only public sources are used; none needs an account or key. The app holds no
 town-specific or non-public data.
@@ -35,7 +44,7 @@ town-specific or non-public data.
 - A Claude model deployed in Microsoft Foundry
 - The app reaches the database and the model with its managed identity: no
   passwords or keys in the code, the image or the configuration
-- The page sets a Content-Security-Policy: only its own panel script may run, and
+- The page sets a Content-Security-Policy: only its own scripts may run, and
   it may not connect anywhere or submit forms
 
 A one-page diagram of the Azure resources, how information moves between them, and
@@ -44,7 +53,10 @@ the code files is in [docs/Azure_and_Code_Resources.pdf](docs/Azure_and_Code_Res
 ## Repository layout
 
 - `prototype/app.py`: the web page
-- `prototype/static/panel.js`: the selection panel (runs in the viewer's browser; no network requests)
+- `prototype/pillars.json`: assessment questions, levels, next steps and draft estimates
+- `prototype/static/`: styles and the scripts that run in the viewer's browser, with no network
+  requests: `steps.js` (the three steps), `assessment.js` (questions and next steps), `easy.js`
+  (easy view of the bulletins) and `panel.js` (equipment choices and the advanced view)
 - `prototype/feeds.py`: CISA and Microsoft feed readers
 - `prototype/vendor_feeds.py`: Cisco, Fortinet, Palo Alto Networks, MS-ISAC and NVD readers
 - `prototype/screening.py`: matching across sources, the device catalogue, the keep rule and ranking

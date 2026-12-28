@@ -32,7 +32,9 @@
         var parts = t.split("/");
         return { cat: parts[0], maker: parts[1] || "" };
       }),
-      why: node.querySelector(".why-match")
+      why: node.querySelector(".why-match"),
+      title: (node.querySelector(".c-head") || node).textContent,
+      tier: Number(node.getAttribute("data-tier")) || 0
     };
   });
 
@@ -40,6 +42,7 @@
   var presetId = "essentials";
   var showAll = false;
   var copyArea = null;
+  var touched = false;     // the viewer has chosen equipment, so no suggestion replaces it
   var copySeq = 0;         // invalidates a pending clipboard callback after any change
 
   function el(tag, attrs, text) {
@@ -145,6 +148,7 @@
     var label = el("label", { "class": "preset" });
     var input = el("input", { type: "radio", name: "preset", value: p.id });
     input.addEventListener("change", function () {
+      touched = true;
       if (input.checked) { applyPreset(p.id); showAll = false; update({ saveNow: true }); }
     });
     presetInputs[p.id] = input;
@@ -165,6 +169,7 @@
     var label = el("label");
     var input = el("input", { type: "checkbox", value: c.id });
     input.addEventListener("change", function () {
+      touched = true;
       // Partly chosen or not chosen: choose every maker. Fully chosen: clear.
       if (count(state[c.id]) === c.makers.length) { delete state[c.id]; } else { state[c.id] = allMakers(c.id); }
       showAll = false; update({ saveNow: true });
@@ -183,6 +188,7 @@
       var ml = el("label", { "class": "maker" });
       var mi = el("input", { type: "checkbox", value: m.id });
       mi.addEventListener("change", function () {
+        touched = true;
         if (mi.checked) { state[c.id] = state[c.id] || {}; state[c.id][m.id] = true; }
         else if (state[c.id]) { delete state[c.id][m.id]; if (!count(state[c.id])) { delete state[c.id]; } }
         showAll = false; update({ saveNow: true });
@@ -221,14 +227,20 @@
   var copyButton = el("button", { type: "button" }, "Copy for my IT provider");
   actions.appendChild(rememberLabel);
   actions.appendChild(forgetButton);
-  actions.appendChild(copyButton);
   panel.appendChild(actions);
+  var said = el("p", { "class": "note", role: "status", hidden: "hidden" });    // about remembering, seen in both views
+  panel.appendChild(said);
+  function say(text) { said.textContent = text; said.hidden = !text; }
   panel.appendChild(el("p", { "class": "small" }, "Your choices stay in this browser. They are never sent to the server; " +
     "\"Remember\" keeps them in this browser's storage until you choose \"Forget my choices\"."));
   var status = el("p", { "class": "ok", role: "status", "aria-live": "polite" });
-  panel.appendChild(status);
+  // The result line stays visible when the equipment choices are folded away.
+  var statusBox = document.getElementById("panel-status") || panel;
+  statusBox.appendChild(status);
   var coverage = el("p", { "class": "small" });
-  panel.appendChild(coverage);
+  statusBox.appendChild(coverage);
+  var tools = document.getElementById("advanced-tools") || panel;
+  tools.appendChild(copyButton);
 
   var moreButton = el("button", { type: "button", "class": "more", hidden: "hidden" });
   var list = document.getElementById("notice-list");
@@ -254,6 +266,7 @@
   forgetButton.addEventListener("click", function () {
     var ok = forget();
     remember.checked = false;
+    touched = true;
     applyPreset("essentials");
     showAll = false;
     update({ prefix: ok ? "Your saved choices have been removed from this browser." :
@@ -280,6 +293,39 @@
     if (copyArea && copyArea.parentNode) { copyArea.parentNode.removeChild(copyArea); }
     copyArea = null;
   }
+
+  // What the easy view needs: each matching bulletin under the first chosen
+  // equipment it names, and the chosen kinds with no bulletins.
+  function tellEasyView(matched, everything) {
+    var used = Object.create(null);
+    var items = [];
+    matched.forEach(function (card) {
+      var hits = hitsOf(card), best = null;
+      cfg.categories.some(function (c) { best = hits.filter(function (t) { return t.cat === c.id; })[0] || null; return best; });
+      hits.forEach(function (t) { used[t.cat] = true; });
+      var tag = best || card.tags[0] || { cat: "", maker: "" };
+      var c = catById[tag.cat], m = c && c.makerById[tag.maker];
+      items.push({ node: card.node, title: card.title, tier: card.tier, cat: tag.cat, key: tag.cat + "/" + tag.maker,
+        category: c ? c.name : "Other equipment", maker: m ? m.name : (tag.maker || "other products"),
+        specific: !everything && !!c && (c.makers.length === 1 || count(state[tag.cat]) < c.makers.length) });
+    });
+    var handled = document.querySelector("details.handled");
+    document.dispatchEvent(new CustomEvent("vtmcd:matched", { detail: { items: items, everything: everything,
+      any: everything || count(state) > 0, handled: handled ? Number(handled.getAttribute("data-count")) || 0 : 0,
+      clear: cfg.categories.filter(function (c) { return state[c.id] && !used[c.id]; }).map(function (c) { return c.name; }) } }));
+  }
+  document.addEventListener("vtmcd:show-card", function (e) {
+    if (e.detail.node.hidden) { showAll = true; update({}); }
+    e.detail.node.setAttribute("tabindex", "-1");
+    e.detail.node.focus();
+  });
+  // The assessment's town size suggests a starting point until the viewer chooses.
+  document.addEventListener("vtmcd:levels", function (e) {
+    var want = e.detail.preset || "essentials";
+    if (touched || remember.checked || !has(presetById, want) || want === presetId) { return; }
+    applyPreset(want); showAll = false;
+    update({ prefix: e.detail.preset ? "Equipment is set from your town's size; change it above if needed." : "" });
+  });
 
   // Returns the first notice revealed by "Show all", for focus.
   function update(opts) {
@@ -323,7 +369,13 @@
       message = "Showing " + shown + " of " + matched.length + " notice" + (matched.length === 1 ? "" : "s") +
         " for your choices, most urgent first.";
     }
-    status.textContent = (opts.prefix ? opts.prefix + " " : "") + message;
+    status.textContent = message;
+    say(opts.prefix || "");
+    var summary = document.querySelector("#choose-wrap > summary");
+    if (summary) {
+      summary.textContent = "Choose your equipment (now: " + (presetId === "custom" ? "your own choices" :
+        (everything ? "everything" : presetById[presetId].name)) + ")";
+    }
     var indirect = Object.keys(state).some(function (c) {
       return Object.keys(state[c]).some(function (m) { return catById[c].makerById[m] && !catById[c].makerById[m].direct; });
     });
@@ -338,10 +390,11 @@
     }
     if (opts.saveNow && remember.checked && !save(false)) {
       remember.checked = false;
-      status.textContent = (storedState() === "missing" ? "Your saved choices were removed, so changes are no longer remembered. " :
+      say(storedState() === "missing" ? "Your saved choices were removed, so changes are no longer remembered." :
         "Your latest choices could not be stored, so they are no longer remembered. Choices saved earlier may still " +
-        "be stored; use \"Forget my choices\" to remove them. ") + status.textContent;
+        "be stored; use \"Forget my choices\" to remove them.");
     }
+    tellEasyView(matched, everything);
     return matched.length > LIMIT ? matched[LIMIT].node : null;
   }
 
@@ -378,7 +431,7 @@
       mySeq = copySeq;
       copyArea = el("textarea", { "class": "copy-area", readonly: "readonly", "aria-label": "Notices to copy" });
       copyArea.value = output;
-      panel.appendChild(copyArea);
+      tools.appendChild(copyArea);
       copyArea.select();
       var ok = false;
       try { ok = document.execCommand("copy"); } catch (e) { ok = false; }

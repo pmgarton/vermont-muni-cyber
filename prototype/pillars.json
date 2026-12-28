@@ -1,0 +1,1090 @@
+{
+ "version": "assessment draft 1 (2026-12-28)",
+ "drafts": [
+  "Question wording and the way answers map to levels",
+  "Effort, cost and who does it",
+  "Town size bands used to suggest equipment",
+  "Which pillar each kind of equipment points to",
+  "State contact details",
+  "Whether the State covers MS-ISAC membership for towns"
+ ],
+ "contact": {
+  "text": "State of Vermont cybersecurity contact: to be confirmed. General help: ready.vermont.gov.",
+  "url": "https://ready.vermont.gov/"
+ },
+ "phases": [
+  {
+   "id": 1,
+   "name": "Foundational",
+   "focus": "Know what you have and who is responsible."
+  },
+  {
+   "id": 2,
+   "name": "Hardening",
+   "focus": "Stop the most common attacks."
+  },
+  {
+   "id": 3,
+   "name": "Active Defense and Resilience",
+   "focus": "Spot trouble early and recover quickly."
+  }
+ ],
+ "about": [
+  {
+   "id": "it_who",
+   "text": "Who looks after the town's computers?",
+   "options": [
+    {
+     "id": "provider",
+     "text": "An outside IT company or person",
+     "it": "your IT provider"
+    },
+    {
+     "id": "staff",
+     "text": "Our own IT staff",
+     "it": "your IT staff"
+    },
+    {
+     "id": "none",
+     "text": "No one in particular",
+     "it": "whoever helps with your computers"
+    }
+   ]
+  },
+  {
+   "id": "size",
+   "text": "About how many people use a town computer?",
+   "options": [
+    {
+     "id": "s",
+     "text": "1 to 5",
+     "preset": "small"
+    },
+    {
+     "id": "m",
+     "text": "6 to 25",
+     "preset": "medium"
+    },
+    {
+     "id": "l",
+     "text": "More than 25",
+     "preset": "large"
+    }
+   ]
+  }
+ ],
+ "top_actions": 5,
+ "pillars": [
+  {
+   "id": "lead",
+   "name": "Designated Cybersecurity Lead",
+   "phase": 1,
+   "first": 1,
+   "why": "Someone has to make sure security work actually happens, even when an outside company does it.",
+   "levels": [
+    "No one is named.",
+    "Someone is named and knows who to call in an emergency.",
+    "The lead has a written job description and meets monthly with technical staff.",
+    "The lead manages a security budget and reports risks to the Selectboard."
+   ],
+   "questions": [
+    {
+     "id": "lead",
+     "text": "Is someone at the town named as responsible for cybersecurity?",
+     "help": "This does not need to be a technical person. A clerk or manager can do it.",
+     "ask": "Who is responsible for our cybersecurity, and who do we call in an emergency?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No, or they would not know who to call in an emergency",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Yes, and they know who to call in an emergency",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "Yes, with a written job description and monthly meetings with technical staff",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "Yes, and they also manage a security budget and report risks to the Selectboard",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Name one person as cybersecurity lead and give them a list of who to call in an emergency.",
+       "effort": "An hour or two",
+       "cost": "Free",
+       "who": "Town manager or Selectboard"
+      },
+      "2": {
+       "do": "Write a short job description for the lead and set a monthly check-in with {it}.",
+       "effort": "About a day",
+       "cost": "Free",
+       "who": "Town manager and the lead"
+      },
+      "3": {
+       "do": "Give the lead a security budget line and a regular slot on the Selectboard agenda.",
+       "effort": "A few weeks",
+       "cost": "Staff time, plus the budget you set",
+       "who": "Selectboard"
+      }
+     }
+    }
+   ],
+   "extra": {
+    "id": "lead_trained",
+    "text": "Has that person had any cybersecurity training?",
+    "show_if": {
+     "question": "lead",
+     "min": 1
+    },
+    "options": [
+     {
+      "id": "a",
+      "text": "Yes"
+     },
+     {
+      "id": "b",
+      "text": "No"
+     }
+    ],
+    "tip_for": "b",
+    "tip": "Arrange basic cybersecurity training for your lead.",
+    "help": "This does not change your level. It adds a suggestion if the answer is no."
+   }
+  },
+  {
+   "id": "inventory",
+   "name": "Asset Inventory",
+   "phase": 1,
+   "first": 0,
+   "why": "You cannot protect a computer or program you have forgotten about.",
+   "levels": [
+    "No list of equipment.",
+    "A list of computers and servers, updated at least once a year.",
+    "Automatic scanning finds every device on the network.",
+    "An alert is raised as soon as an unknown device connects."
+   ],
+   "questions": [
+    {
+     "id": "inventory",
+     "text": "Do you have a list of the town's computers, servers and other devices?",
+     "help": "",
+     "ask": "Do we have an up-to-date list of all our devices, and does anything scan the network for them?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No, or it is more than a year old",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Yes, a list or spreadsheet updated at least once a year",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "Yes, and a tool automatically finds devices on our network",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "Yes, and we are alerted when an unknown device connects",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Start a spreadsheet of every computer, server, router, printer and online service, with who uses it.",
+       "effort": "About a day",
+       "cost": "Free",
+       "who": "The lead, with {it}"
+      },
+      "2": {
+       "do": "Ask {it} to set up a tool that scans the network and keeps the list current.",
+       "effort": "A few weeks",
+       "cost": "Low to moderate",
+       "who": "{it}"
+      },
+      "3": {
+       "do": "Turn on alerts for unknown devices.",
+       "effort": "A few weeks",
+       "cost": "Moderate",
+       "who": "{it}"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "policies",
+   "name": "Governance Policies",
+   "phase": 1,
+   "first": 0,
+   "why": "Written rules make expectations clear, and insurers often ask for them.",
+   "levels": [
+    "No written policies.",
+    "An acceptable use policy that every employee signs.",
+    "A full set of policies adopted by the Selectboard.",
+    "Policies are reviewed every year and checked automatically."
+   ],
+   "questions": [
+    {
+     "id": "policies",
+     "text": "Does the town have written rules for using its computers and data?",
+     "help": "",
+     "ask": "Which written security policies do we have, and were they adopted by the Selectboard?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No, or not everyone has signed them",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Yes, an acceptable use policy that every employee signs",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "Yes, a full set (such as passwords, remote access and data privacy) adopted by the Selectboard",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "Yes, and they are reviewed yearly and checked with automatic tools",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Adopt a short acceptable use policy and have every employee sign it.",
+       "effort": "About a day",
+       "cost": "Free",
+       "who": "Town manager or clerk"
+      },
+      "2": {
+       "do": "Bring password, remote access and data privacy policies to the Selectboard for adoption.",
+       "effort": "A few weeks",
+       "cost": "Free or low",
+       "who": "The lead and Selectboard"
+      },
+      "3": {
+       "do": "Set a yearly review date and ask {it} which rules can be checked automatically.",
+       "effort": "A few weeks",
+       "cost": "Low to moderate",
+       "who": "The lead, with {it}"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "mfa",
+   "name": "Multi-Factor Authentication",
+   "phase": 2,
+   "first": 3,
+   "why": "A second step at sign-in stops most break-ins that use a stolen password.",
+   "levels": [
+    "No second step at sign-in.",
+    "Required for remote access and administrator accounts.",
+    "Required for every employee on every online service.",
+    "Everyone uses a phishing-resistant method, such as a security key."
+   ],
+   "questions": [
+    {
+     "id": "mfa",
+     "text": "When staff sign in, do they need a second step, such as a code or a phone prompt?",
+     "help": "This is called multi-factor authentication, or MFA.",
+     "ask": "Where is multi-factor authentication required today: remote access, administrator accounts, all staff email?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No, or only for some of our remote access and administrator accounts",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Yes, for all remote access and administrator accounts",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "Yes, for every employee on every online service, including email",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "Yes, and everyone uses a security key or similar",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Ask {it} to require a second sign-in step for remote access and administrator accounts, then for email.",
+       "effort": "About a day",
+       "cost": "Free or low: often included with Microsoft 365",
+       "who": "{it}"
+      },
+      "2": {
+       "do": "Require the second step for every employee on every online service.",
+       "effort": "A few weeks",
+       "cost": "Free or low",
+       "who": "{it}, with notice to staff"
+      },
+      "3": {
+       "do": "Move staff to security keys or another phishing-resistant method.",
+       "effort": "A larger project",
+       "cost": "Moderate: a key per person",
+       "who": "{it}"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "perimeter",
+   "name": "Perimeter Security",
+   "phase": 2,
+   "first": 0,
+   "why": "A firewall and email protection block many attacks before they reach staff.",
+   "levels": [
+    "No business firewall, or email protection records are missing.",
+    "A business firewall, and basic email records (SPF and DKIM) for every town domain.",
+    "An advanced firewall with web filtering, separated networks, and enforced email protection (DMARC) with phishing filtering.",
+    "Departments are kept apart on the network, and email threats are analysed automatically."
+   ],
+   "questions": [
+    {
+     "id": "firewall",
+     "text": "What protects the town's internet connection?",
+     "help": "",
+     "ask": "What firewall do we have? Does it filter websites, and is guest Wi-Fi kept separate from staff?",
+     "options": [
+      {
+       "id": "a",
+       "text": "Nothing, or a home-style router",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "A business firewall",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "An advanced firewall that filters websites, with separate networks (such as guest Wi-Fi)",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "That, and each department is kept separate on the network",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Ask {it} to install a business firewall.",
+       "effort": "A few weeks",
+       "cost": "Moderate",
+       "who": "{it}"
+      },
+      "2": {
+       "do": "Ask {it} to turn on web filtering and separate guest Wi-Fi from staff computers.",
+       "effort": "A few weeks",
+       "cost": "Moderate",
+       "who": "{it}"
+      },
+      "3": {
+       "do": "Plan with {it} how to separate departments on the network.",
+       "effort": "A larger project",
+       "cost": "Higher",
+       "who": "{it}"
+      }
+     }
+    },
+    {
+     "id": "email",
+     "text": "How is the town's email protected against fakes and phishing?",
+     "help": "Many people will need to ask their IT provider. \"I'm not sure\" is fine.",
+     "ask": "Are SPF, DKIM and DMARC set up for every town domain, and is there a phishing filter on every mailbox?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No protection that we know is set up",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Basic records (SPF and DKIM) are set up for every town domain",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "Fakes are blocked (DMARC is enforced) and every mailbox has a phishing filter",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "That, and email threats are analysed automatically",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Ask {it} to set up SPF and DKIM records for every domain the town owns.",
+       "effort": "About a day",
+       "cost": "Free or low",
+       "who": "{it}"
+      },
+      "2": {
+       "do": "Ask {it} to enforce DMARC and turn on phishing filtering for every mailbox.",
+       "effort": "A few weeks",
+       "cost": "Low to moderate",
+       "who": "{it}"
+      },
+      "3": {
+       "do": "Ask {it} about automatic analysis of email threats.",
+       "effort": "A larger project",
+       "cost": "Moderate to higher",
+       "who": "{it}"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "patching",
+   "name": "Vulnerability Management",
+   "phase": 2,
+   "first": 0,
+   "why": "Most attacks use flaws that already have a fix. Installing updates closes them.",
+   "levels": [
+    "Updates are not installed regularly.",
+    "Windows and Mac updates install automatically.",
+    "All equipment and programs are updated on a schedule, within 30 days.",
+    "Flaws known to be used in attacks are fixed within 24 to 48 hours."
+   ],
+   "questions": [
+    {
+     "id": "patching",
+     "text": "How are computers and other equipment kept up to date?",
+     "help": "",
+     "ask": "Are automatic updates on everywhere, and is there a schedule for other programs and equipment?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No regular updates, or automatic updates are not on everywhere",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Windows and Mac updates install automatically",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "There is also a schedule to update every program and device within 30 days",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "Urgent flaws are also fixed within 24 to 48 hours with automatic tools",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Turn on automatic updates on every Windows and Mac computer.",
+       "effort": "About a day",
+       "cost": "Free",
+       "who": "Staff or {it}"
+      },
+      "2": {
+       "do": "Agree a schedule with {it} to update all programs and equipment within 30 days.",
+       "effort": "A few weeks",
+       "cost": "Low to moderate",
+       "who": "{it}"
+      },
+      "3": {
+       "do": "Ask {it} how flaws on the federal exploited list can be fixed within 48 hours.",
+       "effort": "A larger project",
+       "cost": "Moderate",
+       "who": "{it}"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "data",
+   "name": "Data Protection and Classification",
+   "phase": 2,
+   "first": 0,
+   "why": "Knowing where private records are, and locking them, limits the harm if something is stolen.",
+   "levels": [
+    "Private records are not identified, or computers are not encrypted.",
+    "You know where the most private records are, and every computer is encrypted.",
+    "Files are labelled public, internal or confidential, and staff can open only what they need.",
+    "Tools stop private data being sent by mistake, and old files are destroyed on schedule."
+   ],
+   "questions": [
+    {
+     "id": "data_where",
+     "text": "Do you know where the town's most private records are, and are all computers encrypted?",
+     "help": "Private records include tax files, payroll and police logs. Encryption makes a stolen computer unreadable.",
+     "ask": "Are all our computers encrypted, and do we know everywhere private records are kept?",
+     "options": [
+      {
+       "id": "a",
+       "text": "Neither",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "One of the two",
+       "cap": 0
+      },
+      {
+       "id": "c",
+       "text": "Both",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "List where tax, payroll and police records are kept, and ask {it} to encrypt every computer.",
+       "effort": "A few weeks",
+       "cost": "Free or low",
+       "who": "The lead, with {it}"
+      }
+     }
+    },
+    {
+     "id": "data_access",
+     "text": "Can staff open only the files they need for their job?",
+     "help": "",
+     "ask": "Who can open our shared folders, and are files labelled by how private they are?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No, many shared folders are open to most staff",
+       "cap": 1
+      },
+      {
+       "id": "b",
+       "text": "Access is limited, but files are not labelled",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "Access is limited, and files are labelled public, internal or confidential",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "That, and tools block private data in email and delete old files on schedule",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "2": {
+       "do": "Label files public, internal or confidential, and limit shared folders to the people who need them.",
+       "effort": "A few weeks",
+       "cost": "Mostly staff time",
+       "who": "The lead, with {it}"
+      },
+      "3": {
+       "do": "Ask {it} about tools that block private data in email and delete expired files.",
+       "effort": "A larger project",
+       "cost": "Moderate to higher",
+       "who": "{it}"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "gov",
+   "name": ".GOV Domain",
+   "phase": 2,
+   "first": 0,
+   "why": "Only verified governments can have a .gov address, so residents can trust it.",
+   "levels": [
+    "The website or email uses .com, .org or similar.",
+    "The website and main email addresses use .gov.",
+    "Email protection is also enforced (see Perimeter Security).",
+    "The domain is also cryptographically verified (DNSSEC)."
+   ],
+   "raise_with": {
+    "question": "email",
+    "min": 2,
+    "to": 2
+   },
+   "questions": [
+    {
+     "id": "gov",
+     "text": "Do the town website and email addresses end in .gov?",
+     "help": "",
+     "ask": "Can we move our website and email to .gov, and is DNSSEC active on the domain?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No, or only one of them does",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Yes, both",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "Yes, both, and DNSSEC is active",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Apply for a free .gov domain at get.gov and plan the move with {it}.",
+       "effort": "A few weeks",
+       "cost": "The domain is free; moving takes staff time",
+       "who": "Clerk or manager, with {it}"
+      },
+      "2": {
+       "do": "Finish the email protection step under Perimeter Security.",
+       "effort": "A few weeks",
+       "cost": "Low to moderate",
+       "who": "{it}"
+      },
+      "3": {
+       "do": "Ask {it} to turn on DNSSEC for the town's domain.",
+       "effort": "About a day",
+       "cost": "Free or low",
+       "who": "{it}"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "edr",
+   "name": "Endpoint Detection and Response",
+   "phase": 3,
+   "first": 0,
+   "why": "Newer tools notice suspicious behaviour that ordinary antivirus misses.",
+   "levels": [
+    "No protection on some or all computers.",
+    "Antivirus on every town computer.",
+    "Managed detection tools that alert on suspicious behaviour.",
+    "A round-the-clock service that can cut off an infected computer."
+   ],
+   "questions": [
+    {
+     "id": "edr",
+     "text": "What protects the town's computers from viruses and intruders?",
+     "help": "",
+     "ask": "Do all our computers have antivirus or EDR, and is anyone watching the alerts overnight?",
+     "options": [
+      {
+       "id": "a",
+       "text": "Nothing, or not every computer is covered",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Antivirus on every town computer",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "A managed tool that watches for suspicious behaviour (EDR)",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "A service that watches day and night and can cut off an infected computer (MDR)",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Make sure antivirus is on and up to date on every town computer.",
+       "effort": "About a day",
+       "cost": "Free or low: Windows includes it",
+       "who": "Staff or {it}"
+      },
+      "2": {
+       "do": "Ask {it} for a quote for managed endpoint detection and response (EDR).",
+       "effort": "A few weeks",
+       "cost": "Moderate, per computer",
+       "who": "{it}"
+      },
+      "3": {
+       "do": "Ask {it} about a 24-hour monitoring service (MDR).",
+       "effort": "A larger project",
+       "cost": "Moderate to higher",
+       "who": "{it}"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "backups",
+   "name": "Verified Backups",
+   "phase": 3,
+   "first": 4,
+   "why": "Backups you have tested are what let you recover without paying a ransom.",
+   "levels": [
+    "No reliable backups.",
+    "Automatic daily backups, kept somewhere separate.",
+    "Backups that cannot be deleted, tested every quarter.",
+    "Restores are tested automatically, with copies kept offline."
+   ],
+   "questions": [
+    {
+     "id": "backup_daily",
+     "text": "Are town files backed up automatically every day, to a separate place?",
+     "help": "",
+     "ask": "Are all our files backed up daily, and where are the copies kept?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No, or not all important files",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Yes",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Ask {it} to back up all important files every day to a separate place.",
+       "effort": "A few weeks",
+       "cost": "Low to moderate",
+       "who": "{it}"
+      }
+     }
+    },
+    {
+     "id": "backup_test",
+     "text": "Are the backups tested, and protected from being deleted?",
+     "help": "",
+     "ask": "When were our backups last tested, and could an attacker delete them?",
+     "options": [
+      {
+       "id": "a",
+       "text": "Neither, or only one of these",
+       "cap": 1
+      },
+      {
+       "id": "b",
+       "text": "Yes: they cannot be deleted, and a restore is tested every quarter",
+       "cap": 2
+      },
+      {
+       "id": "c",
+       "text": "That, and restores are tested automatically with offline copies",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "2": {
+       "do": "Ask {it} when a restore was last tested. Set a quarterly test and make backups undeletable.",
+       "effort": "About a day",
+       "cost": "Low to moderate",
+       "who": "{it}"
+      },
+      "3": {
+       "do": "Ask {it} about automatic restore tests and an offline copy.",
+       "effort": "A larger project",
+       "cost": "Moderate",
+       "who": "{it}"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "training",
+   "name": "Security Awareness Training",
+   "phase": 3,
+   "first": 0,
+   "why": "Many break-ins start with someone clicking a link or trusting a fake message.",
+   "levels": [
+    "No training.",
+    "Every employee watches a security video once a year.",
+    "Short monthly lessons and quarterly practice phishing emails.",
+    "Extra training for finance and HR, and rewards for reporting threats."
+   ],
+   "questions": [
+    {
+     "id": "training",
+     "text": "What cybersecurity training do staff get?",
+     "help": "",
+     "ask": "What security training do staff get, and do we run practice phishing emails?",
+     "options": [
+      {
+       "id": "a",
+       "text": "None, or only some staff",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Every employee, once a year",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "Short monthly lessons and practice phishing emails every quarter",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "That, plus extra training for finance and HR and rewards for reporting threats",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Have every employee watch one security training video this year, and record who has.",
+       "effort": "About a day",
+       "cost": "Free or low",
+       "who": "The lead"
+      },
+      "2": {
+       "do": "Set up short monthly lessons and quarterly practice phishing emails.",
+       "effort": "A few weeks",
+       "cost": "Low, per person",
+       "who": "The lead, with {it}"
+      },
+      "3": {
+       "do": "Add training for finance and HR on fake invoices and payment requests.",
+       "effort": "A few weeks",
+       "cost": "Low",
+       "who": "The lead"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "incident",
+   "name": "Incident Response Plan",
+   "phase": 3,
+   "first": 5,
+   "why": "Deciding who does what before an attack saves time when it matters most.",
+   "levels": [
+    "No plan.",
+    "A printed who-to-call list and a basic checklist.",
+    "A written plan, practised once a year.",
+    "Full practice exercises with every department and automated response."
+   ],
+   "questions": [
+    {
+     "id": "incident",
+     "text": "If the town were hacked tomorrow, is there a plan to follow?",
+     "help": "",
+     "ask": "Do we have a printed who-to-call list and a written incident response plan?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "A printed who-to-call list and a basic checklist",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "A formal written plan, practised at least once a year",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "That, with full exercises for all departments and automated response",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Print a who-to-call list: IT help, cyber insurance, State contact and police. Add a one-page checklist.",
+       "effort": "An hour or two",
+       "cost": "Free",
+       "who": "The lead"
+      },
+      "2": {
+       "do": "Write an incident response plan and talk through a pretend attack with key staff.",
+       "effort": "A few weeks",
+       "cost": "Mostly staff time",
+       "who": "The lead, with {it}"
+      },
+      "3": {
+       "do": "Plan a full practice exercise with every department.",
+       "effort": "A larger project",
+       "cost": "Moderate",
+       "who": "The lead and Selectboard"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "partners",
+   "name": "External Partner Risk Management",
+   "phase": 3,
+   "first": 0,
+   "why": "Companies with access to your systems can be the way in for an attacker.",
+   "levels": [
+    "No attention to vendor security.",
+    "The town knows its main vendors but relies on trust.",
+    "Security requirements are part of buying and contracts.",
+    "The town checks that vendors meet those requirements."
+   ],
+   "questions": [
+    {
+     "id": "partners",
+     "text": "How does the town handle the security of its vendors and IT companies?",
+     "help": "",
+     "ask": "Which companies can reach our systems or data, and what security do their contracts require?",
+     "options": [
+      {
+       "id": "a",
+       "text": "We have not looked at this",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "We know our main vendors and trust them",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "Security requirements are written into purchases and contracts",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "That, and we check that vendors meet them",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "List every company that can reach the town's systems or data, with a contact for each.",
+       "effort": "An hour or two",
+       "cost": "Free",
+       "who": "Clerk or manager"
+      },
+      "2": {
+       "do": "Add security requirements to new contracts, such as MFA and prompt notice of a breach.",
+       "effort": "A few weeks",
+       "cost": "Staff time",
+       "who": "Manager and Selectboard"
+      },
+      "3": {
+       "do": "Ask key vendors each year for proof that they meet the requirements.",
+       "effort": "A few weeks",
+       "cost": "Staff time",
+       "who": "The lead"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "intel",
+   "name": "Active Threat Intelligence",
+   "phase": 3,
+   "first": 2,
+   "why": "Free alerts tell you what attackers are doing to governments like yours.",
+   "levels": [
+    "No information about threats.",
+    "The lead gets email alerts from MS-ISAC or a similar service.",
+    "Technical staff regularly check the federal list of exploited flaws and act on it.",
+    "Threat information feeds straight into the town's security tools."
+   ],
+   "questions": [
+    {
+     "id": "intel",
+     "text": "Does the town get alerts about current cyber threats?",
+     "help": "MS-ISAC is a cybersecurity information service for state and local governments.",
+     "ask": "Do we get MS-ISAC or CISA alerts, and does anyone check the CISA list of exploited flaws for us?",
+     "options": [
+      {
+       "id": "a",
+       "text": "No",
+       "cap": 0
+      },
+      {
+       "id": "b",
+       "text": "Yes, someone gets email alerts from MS-ISAC, CISA or a similar service",
+       "cap": 1
+      },
+      {
+       "id": "c",
+       "text": "Yes, and technical staff regularly check the federal list of exploited flaws and act on it",
+       "cap": 2
+      },
+      {
+       "id": "d",
+       "text": "Yes, and alerts feed automatically into our security tools",
+       "cap": 3
+      }
+     ],
+     "steps": {
+      "1": {
+       "do": "Sign up the lead for free email alerts from CISA (cisa.gov), and ask the State about MS-ISAC membership.",
+       "effort": "An hour or two",
+       "cost": "CISA alerts are free; full MS-ISAC membership now has a fee",
+       "who": "The lead"
+      },
+      "2": {
+       "do": "Ask {it} to check the federal exploited-flaw list regularly and report back.",
+       "effort": "About a day",
+       "cost": "Free",
+       "who": "{it}"
+      },
+      "3": {
+       "do": "Ask {it} whether threat feeds can go directly into the firewall and computer protection.",
+       "effort": "A larger project",
+       "cost": "Moderate to higher",
+       "who": "{it}"
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "category_pillars": {
+  "windows": "patching",
+  "office": "patching",
+  "browsers": "patching",
+  "pdf": "patching",
+  "phones": "patching",
+  "mac": "patching",
+  "phone_system": "patching",
+  "printers": "patching",
+  "virtualisation": "patching",
+  "exchange": "patching",
+  "routers": "perimeter",
+  "firewalls": "perimeter",
+  "email_security": "perimeter",
+  "identity": "mfa",
+  "backup": "backups",
+  "nas": "backups",
+  "remote_tools": "partners",
+  "antivirus": "edr"
+ }
+}
