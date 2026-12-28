@@ -74,16 +74,26 @@ class Catalogue(unittest.TestCase):
             self.assertEqual(self.pairs(kev("CVE-2026-1", vendor, product, description=text)), {pair})
         self.assertEqual(self.pairs(kev("CVE-2026-1", "Barracuda Networks", "Load Balancer")), set())
 
+    def test_town_website(self):
+        for vendor, product, maker in (("WordPress", "Core", "wordpress"), ("WordPress", "File Manager Plugin", "wordpress"),
+                                       ("Drupal", "Core", "drupal"), ("Joomla!", "Joomla!", "joomla")):
+            self.assertEqual(self.pairs(kev("CVE-2026-1", vendor, product)), {("website", maker)})
+        # Add-ons and hosting tools that only mention one of the three.
+        for vendor, product in (("Joomlack", "Page Builder"), ("Widget Factory", "Joomla Content Editor"),
+                                ("WebPros", "cPanel & WHM and WP2 (WordPress Squared)")):
+            self.assertEqual(self.pairs(kev("CVE-2026-1", vendor, product)), set())
+        self.assertTrue(all("website" in preset["categories"] for preset in CATALOGUE["presets"]))
+
 
 class Gaps(unittest.TestCase):
     """Flaws used in attacks that match no equipment are counted and, for ransomware, named."""
 
     def test_counted_and_named(self):
-        counts = screen([kev("CVE-2026-1", "Drupal", "Core"), kev("CVE-2026-2", "WordPress", "Core", ransomware_use="Known"),
+        counts = screen([kev("CVE-2026-1", "TYPO3", "Core"), kev("CVE-2026-2", "Liferay", "Portal", ransomware_use="Known"),
                          kev("CVE-2026-3"), msrc("CVE-2026-4", "Azure flaw", "Azure Thing"),
-                         kev("CVE-2026-5", "Drupal", "Core", date="2026-01-05")])[2]
+                         kev("CVE-2026-5", "TYPO3", "Core", date="2026-01-05")])[2]
         self.assertEqual((counts["unmatched_exploited"], counts["unmatched_ransomware"]),
-                         (2, ["WordPress Core (CVE-2026-2)"]))
+                         (2, ["Liferay Portal (CVE-2026-2)"]))
 
     def test_the_note_fits_its_column(self):
         names = [f"{'Maker ' * 10} (CVE-2026-{n})" for n in range(30)]
@@ -97,7 +107,7 @@ class Gaps(unittest.TestCase):
 
     def test_stored_with_the_run(self):
         cursor = FakeCursor()
-        with mock.patch.object(refresh, "read_stored", lambda c: [kev("CVE-2026-1", "Drupal", "Core", date=date.today().isoformat())]):
+        with mock.patch.object(refresh, "read_stored", lambda c: [kev("CVE-2026-1", "TYPO3", "Core", date=date.today().isoformat())]):
             note = refresh.screen_and_save(cursor, 99)[0]
         self.assertIn("match no equipment in the catalogue: 1;", note)
         self.assertLessEqual(len(note), 1000)

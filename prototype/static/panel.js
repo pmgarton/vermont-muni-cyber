@@ -224,7 +224,7 @@
   rememberLabel.appendChild(remember);
   rememberLabel.appendChild(document.createTextNode(" Remember my choices on this device"));
   var forgetButton = el("button", { type: "button" }, "Forget my choices");
-  var copyButton = el("button", { type: "button" }, "Copy for my IT provider");
+  var copyButton = el("button", { type: "button" }, "Copy these notices");
   actions.appendChild(rememberLabel);
   actions.appendChild(forgetButton);
   panel.appendChild(actions);
@@ -298,19 +298,25 @@
     copyArea = null;
   }
 
+  // The first chosen equipment a bulletin names, and who looks after it.
+  function mainTag(card) {
+    var hits = hitsOf(card), best = null;
+    cfg.categories.some(function (c) { best = hits.filter(function (t) { return t.cat === c.id; })[0] || null; return best; });
+    return best || card.tags[0] || { cat: "", maker: "" };
+  }
+  function wordingOf(tag) { return (catById[tag.cat] || cfg).wording; }
+
   // What the easy view needs: each matching bulletin under the first chosen
   // equipment it names, and the chosen kinds with no bulletins.
   function tellEasyView(matched, everything) {
     var used = Object.create(null);
     var items = [];
     matched.forEach(function (card) {
-      var hits = hitsOf(card), best = null;
-      cfg.categories.some(function (c) { best = hits.filter(function (t) { return t.cat === c.id; })[0] || null; return best; });
-      hits.forEach(function (t) { used[t.cat] = true; });
-      var tag = best || card.tags[0] || { cat: "", maker: "" };
+      hitsOf(card).forEach(function (t) { used[t.cat] = true; });
+      var tag = mainTag(card);
       var c = catById[tag.cat], m = c && c.makerById[tag.maker];
       items.push({ node: card.node, title: card.title, tier: card.tier, cat: tag.cat, key: tag.cat + "/" + tag.maker,
-        category: c ? c.name : "Other equipment", maker: m ? m.name : (tag.maker || "other products"), ask: m ? m.ask : (tag.maker || "these products"),
+        category: c ? c.name : "Other equipment", maker: m ? m.name : (tag.maker || "other products"), ask: m ? m.ask : (tag.maker || "these products"), wording: wordingOf(tag),
         specific: !everything && !!c && count(state[tag.cat]) < c.makers.length });
     });
     var handled = document.querySelector("details.handled");
@@ -414,6 +420,7 @@
       function text(sel) { var n = card.node.querySelector(sel); return n ? n.textContent.replace(/\s+/g, " ").trim() : ""; }
       lines.push((i + 1) + ". " + (card.ai ? "[AI summary] " : "[original advisory title] ") + text(".c-head") +
         " (" + text(".urgency") + ")");
+      lines.push("For: " + wordingOf(mainTag(card)).who);
       if (text(".c-todo")) { lines.push("What to do: " + text(".c-todo")); }
       if (text(".c-tech")) { lines.push("Technical: " + text(".c-tech")); }
       if (text(".c-ids")) { lines.push("Identifiers: " + text(".c-ids")); }
@@ -426,7 +433,7 @@
     var noun = visible.length + " notice" + (visible.length === 1 ? "" : "s");
     function done() {
       if (mySeq !== copySeq) { return; }
-      status.textContent = "Copied " + noun + ". Paste them into an email to your IT provider.";
+      status.textContent = "Copied " + noun + ". Paste them into an email. Each says who it is for.";
     }
     function fallback() {
       if (mySeq !== copySeq) { return; }    // the choices changed since Copy was pressed

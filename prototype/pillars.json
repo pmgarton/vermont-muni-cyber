@@ -5,6 +5,7 @@
   "Effort, cost and who does it",
   "Town size bands used to suggest equipment",
   "Which pillar each kind of equipment points to",
+  "\"Town website\" as a kind of equipment, and the question for whoever runs it",
   "State contact details",
   "Whether the State covers MS-ISAC membership for towns"
  ],
@@ -1092,6 +1093,7 @@
   "backup": "backups",
   "nas": "backups",
   "remote_tools": "partners",
-  "antivirus": "edr"
+  "antivirus": "edr",
+  "website": "patching"
  }
 }

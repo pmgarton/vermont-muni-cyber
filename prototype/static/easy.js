@@ -44,7 +44,7 @@
     detail.items.forEach(function (item) {
       var g = byKey[item.key];
       if (!g) {
-        g = byKey[item.key] = { cat: item.cat, category: item.category, maker: item.maker, ask: item.ask, specific: item.specific, tier: 0, items: [], pillar: null };
+        g = byKey[item.key] = { cat: item.cat, category: item.category, maker: item.maker, ask: item.ask, wording: item.wording, specific: item.specific, tier: 0, items: [], pillar: null };
         list.push(g);
       }
       g.items.push(item);
@@ -62,8 +62,8 @@
   function sentence(g) {
     var n = g.items.length, what = n === 1 ? "this bulletin" : "these " + n + " bulletins";
     var when = g.tier === 2 ? "today" : (g.tier === 1 ? "this week" : "at the next regular update");
-    return "Ask your IT provider " + when + ": " + (g.specific ? "we use " + g.ask + ". Are" : "do we use " + g.ask + "? If so, are") +
-      " we updated for " + what + "?";
+    var question = g.specific ? g.wording.question_known : g.wording.question;
+    return "Ask " + g.wording.who + " " + when + ": " + question.split("{ask}").join(g.ask).split("{bulletins}").join(what);
   }
   function why(g) {
     return g.tier === 2 ? "Attackers are using at least one of these flaws now." :
@@ -108,10 +108,10 @@
       easy.appendChild(el("p", { "class": "note" }, "This covers every kind of equipment. Choose your equipment above for a shorter list."));
     }
     if (!last.any) { tell("No equipment is ticked. Choose your equipment above.", true); return; }
-    tell(list.length ? list.length + (list.length === 1 ? " item" : " items") + " for your IT provider: " + reds.length + " red, " +
+    tell(list.length ? list.length + (list.length === 1 ? " item" : " items") + " to ask about: " + reds.length + " red, " +
       yellows.length + " yellow." : "No bulletins this period for the equipment you chose.", false);
     if (list.length) {
-      var copy = el("button", { type: "button" }, "Copy this list for my IT provider");
+      var copy = el("button", { type: "button" }, "Copy this list");
       var said = el("span", { "class": "small", role: "status" });
       var bar = el("div", { "class": "actions" });
       bar.appendChild(copy); bar.appendChild(said); easy.appendChild(bar);
@@ -154,6 +154,7 @@
       "Some titles were written by an AI model and not reviewed by a person. Please check the sources.", ""];
     list.forEach(function (g) {
       lines.push((g.tier === 2 ? "[RED: do now] " : (g.tier === 1 ? "[YELLOW: this week] " : "[YELLOW: next update] ")) + g.category + ": " + g.maker);
+      lines.push("For: " + g.wording.who);
       g.items.forEach(function (item) {
         var ids = item.node.querySelector(".c-ids"), url = item.node.querySelector(".c-links a");
         lines.push("- " + item.title + (ids ? " (" + ids.textContent + ")" : "") + (url ? " " + url.getAttribute("href") : ""));
@@ -161,7 +162,7 @@
       lines.push("");
     });
     var text = lines.join("\n");
-    function done() { if (mine === copySeq) { said.textContent = "Copied. Paste it into an email to your IT provider."; } }
+    function done() { if (mine === copySeq) { said.textContent = "Copied. Paste it into an email. Each item says who it is for."; } }
     function fallback() {
       if (mine !== copySeq) { return; }
       var area = el("textarea", { "class": "copy-area", readonly: "readonly", "aria-label": "List to copy" });

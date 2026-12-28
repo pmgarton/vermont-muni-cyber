@@ -195,6 +195,20 @@ class Page(unittest.TestCase):
         self.assertEqual(app._updated_html(None), "")
         self.assertIn("27 December 2026", app._updated_html(datetime(2026, 12, 28, 2, 30), now))
 
+    def test_who_each_kind_is_for(self):
+        kinds = {c["id"]: c["wording"] for c in json.loads(app._panel_data())["categories"]}
+        self.assertEqual(kinds["windows"], app.DEFAULT_WORDING)
+        self.assertEqual(kinds["website"]["who"], "whoever runs the town website")
+        for wording in kinds.values():
+            for key in ("question", "question_known"):
+                self.assertEqual(sorted(re.findall(r"{(\w+)}", wording[key])), ["ask", "bulletins"])
+        self.assertEqual(app._reader([("website", "drupal")]), "whoever runs the town website")
+        for tags in ([("windows", "microsoft-windows")], [("website", "drupal"), ("windows", "microsoft-windows")], [("gone", "x")], []):
+            self.assertEqual(app._reader(tags), "your IT vendor")
+        pillars = {p["id"] for p in app.PILLARS["pillars"]}
+        self.assertEqual(set(kinds) - set(app.PILLARS["category_pillars"]), set())
+        self.assertLessEqual(set(app.PILLARS["category_pillars"].values()), pillars)
+
     def test_questions(self):
         phrases = {(c["id"], m["id"]): app._ask_phrase(c, m) for c in catalogue()["categories"] for m in c["makers"]}
         self.assertEqual(phrases["identity", "cisco-duo"], "Cisco Duo or another Cisco sign-in tool")

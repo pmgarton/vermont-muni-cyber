@@ -1,5 +1,5 @@
 {
- "catalogue_version": "device catalogue draft 6 (2026-12-28)",
+ "catalogue_version": "device catalogue draft 7 (2026-12-28)",
  "description": "Kinds of equipment and software a Vermont town office might run, with the makers in each and the rules used to match advisories to them. Generic: not an inventory of any real town. Coverage: 'direct' means the app reads that maker's own security advisories; 'indirect' means it relies on CISA and MS-ISAC.",
  "lookback_days": 45,
  "exploited_lookback_days": 90,
@@ -1695,6 +1695,47 @@
      ]
     }
    ]
+  },
+  {
+   "id": "website",
+   "name": "Town website",
+   "ask": "{maker}",
+   "who": "whoever runs the town website",
+   "question": "does it use {ask}? If so, is it updated for {bulletins}?",
+   "question_known": "it uses {ask}. Is it updated for {bulletins}?",
+   "exclude": [],
+   "makers": [
+    {
+     "id": "wordpress",
+     "name": "WordPress",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "WordPress"
+      }
+     ]
+    },
+    {
+     "id": "drupal",
+     "name": "Drupal",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Drupal"
+      }
+     ]
+    },
+    {
+     "id": "joomla",
+     "name": "Joomla",
+     "coverage": "indirect",
+     "rules": [
+      {
+       "vendor": "Joomla"
+      }
+     ]
+    }
+   ]
   }
  ],
  "presets": [
@@ -1720,7 +1761,8 @@
     "antivirus",
     "email_security",
     "virtualisation",
-    "printers"
+    "printers",
+    "website"
    ]
   },
   {
@@ -1740,7 +1782,8 @@
     "backup",
     "remote_tools",
     "identity",
-    "antivirus"
+    "antivirus",
+    "website"
    ]
   },
   {
@@ -1763,7 +1806,8 @@
     "antivirus",
     "nas",
     "email_security",
-    "virtualisation"
+    "virtualisation",
+    "website"
    ]
   },
   {
@@ -1788,7 +1832,8 @@
     "antivirus",
     "email_security",
     "virtualisation",
-    "printers"
+    "printers",
+    "website"
    ]
   }
  ],

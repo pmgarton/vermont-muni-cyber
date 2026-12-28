@@ -569,6 +569,27 @@ def _ask_phrase(category, maker):
     return (maker.get("ask") or category.get("ask") or "{maker}").replace("{maker}", name)
 
 
+# Who a bulletin is for and how to ask, unless the catalogue says otherwise for a
+# kind of equipment. {ask} is the equipment, {bulletins} is "this bulletin" or similar.
+DEFAULT_WORDING = {
+    "who": "your IT provider",
+    "question": "do we use {ask}? If so, are we updated for {bulletins}?",
+    "question_known": "we use {ask}. Are we updated for {bulletins}?",
+}
+
+
+def _wording(category):
+    return {key: category.get(key) or text for key, text in DEFAULT_WORDING.items()}
+
+
+def _reader(tags):
+    """Who the technical part of a notice is for: the IT vendor, unless all the
+    equipment it concerns is looked after by the same other person."""
+    own = {c["id"]: c.get("who") for c in CATALOGUE.get("categories", [])}
+    people = {own.get(category_id) for category_id, _ in tags}
+    return (people.pop() if len(people) == 1 else None) or "your IT vendor"
+
+
 def _updated_html(started, now=None):
     """The date the public sources were last read, in Vermont time, with a
     warning when that is more than STALE_DAYS ago."""
@@ -598,7 +619,8 @@ def _panel_data(run_catalogue=""):
         "presets": [{"id": p["id"], "name": p["name"], "description": p.get("description", ""),
                      "categories": p["categories"]} for p in CATALOGUE.get("presets", [])],
         "optional_any_size": CATALOGUE.get("optional_any_size", []),
-        "categories": [{"id": c["id"], "name": c["name"],
+        "wording": DEFAULT_WORDING,
+        "categories": [{"id": c["id"], "name": c["name"], "wording": _wording(c),
                         "makers": [{"id": m["id"], "name": m["name"], "ask": _ask_phrase(c, m),
                                     "direct": m.get("coverage") == "direct"} for m in c["makers"]]}
                        for c in CATALOGUE.get("categories", [])],
@@ -635,6 +657,7 @@ def _card_html(card):
     data_tags = " ".join(f"{c}/{m}" for c, m in tags)
     concerns = "; ".join(_tag_label(c, m) for c, m in tags) or "not tagged"
     hidden = "" if card["rank"] <= DISPLAY_LIMIT else " hidden"
+    reader = escape(_reader(tags))
     why = f"""
     <details class="why">
       <summary>Why am I seeing this?</summary>
@@ -653,7 +676,7 @@ def _card_html(card):
   <article {attributes}>
     <p class="urgency">{escape(card["urgency"])}</p>
     <h3 class="c-head">{escape(_plain(card["title"]) or "Security advisory")}</h3>
-    <p class="small">{reason} The original advisory title is shown; ask your IT vendor to read the source
+    <p class="small">{reason} The original advisory title is shown; ask {reader} to read the source
     below.</p>
     <p class="small">Identifiers: <span class="c-ids">{escape(cve_text)}</span></p>
     <ul class="small c-links">{link_items}</ul>
@@ -668,7 +691,7 @@ def _card_html(card):
     <p><strong>Does this affect us?</strong> {escape(card["affects_us"])}</p>
     <p><strong>What to do.</strong> <span class="c-todo">{escape(card["what_to_do"])}</span></p>
     <details>
-      <summary>For your IT vendor</summary>
+      <summary>For {reader}</summary>
       <p class="c-tech">{escape(card["technical"])}</p>
       <p class="small">Identifiers: <span class="c-ids">{escape(cve_text)}</span></p>
       <ul class="small c-links">{link_items}</ul>
@@ -913,7 +936,8 @@ def how_it_works():
   release older than the normal window, only the fixes known to be used in attacks are shown. A vendor or MS-ISAC
   advisory covering several CVEs becomes one notice, and so do flaws with no Microsoft or vendor record that CISA
   added to its catalog on the same day under one product entry. A Hyper-V flaw used in attacks is also shown under
-  Windows. Flaws in products outside the equipment list are not shown, even when they are used in attacks; each
+  Windows. For the town website, add-ons such as plugins and themes are covered only when the source names WordPress,
+  Drupal or Joomla as the maker. Flaws in products outside the equipment list are not shown, even when they are used in attacks; each
   refresh counts them and names those with known ransomware use.
   Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice marked
   "Act now", to other flaws used in attacks and dated inside the normal window, and to the most urgent notice for each kind of equipment and maker, up to a
