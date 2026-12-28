@@ -160,7 +160,7 @@ def read_feeds():
                     rating = "scores only"
                 else:
                     rating = f"{row[3]} Critical, {row[4]} High"
-                exploited = "" if source in ("msisac", "nvd", "paloalto") else row[2]
+                exploited = "" if source in ("msisac", "nvd") else row[2]
                 summary.append((name, row[1], exploited, rating, row[5]))
             health = None
             try:
@@ -197,7 +197,7 @@ def read_feeds():
             problems = [h["name"] for h in health.values() if not h["ok"]]
             message += " Feeds in the latest full run: " + "; ".join(parts) + "."
             if problems:
-                message += " Problem: " + ", ".join(problems) + " returned nothing or failed."
+                message += " Problem: " + ", ".join(problems) + " returned nothing, failed or was cut short."
                 status = "problem"
         return status == "ok", message, summary, recent
     except Exception:
@@ -877,7 +877,8 @@ def how_it_works():
   <h2>Advisory feeds</h2>
   <p class="tech"><code>refresh.py</code> downloads the CISA Known Exploited Vulnerabilities JSON catalog,
   the Microsoft Security Response Center CVRF v3 documents for this month and last (CVEs
-  Microsoft itself issued; from older months, only those reported exploited), Cisco's CSAF advisories, Fortinet's PSIRT feed, Palo Alto Networks' advisory JSON and MS-ISAC's
+  Microsoft itself issued; from older months, only those reported exploited), Cisco's CSAF advisories, Fortinet's PSIRT feed, Palo Alto Networks' RSS feed
+  (with the official CVE Program record for each CVE that company assigned) and MS-ISAC's
   public advisories (CVE numbers and government risk ratings read from each advisory page), and upserts
   them into <code>dbo.advisories</code> through a staging table, one row per source and CVE. For a few
   kept CVEs that no source scores, it looks up the score at NIST NVD (keyless, rate-limited). All sources

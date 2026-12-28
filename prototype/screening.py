@@ -88,8 +88,27 @@ def _has_prefix(prefix, text):
                      text, re.IGNORECASE) is not None
 
 
-def merge_by_cve(records):
+_REVISED = re.compile(r"\bRevised: (\d{4}-\d{2}-\d{2})")
+
+
+def revised_date(record):
+    """The date the vendor last revised the advisory, or ''."""
+    found = _REVISED.search(record.get("reference_notes") or "")
+    return found.group(1) if found else ""
+
+
+def revision_floor(profile, today=None):
+    """The oldest first publication date for which a later revision counts."""
+    today = today or date.today()
+    return (today - timedelta(days=int(profile.get("revision_lookback_days", 365)))).isoformat()
+
+
+def merge_by_cve(records, revisions_since="9999"):
     """Combine the per-source rows for each CVE into one item.
+
+    revisions_since: a vendor's revision date counts toward newest_date only
+    for a flaw the vendor reports as exploited, in an advisory first published
+    on or after this date (see revision_floor). By default none count.
 
     `records` are dictionaries with the advisory fields (source, cve_id,
     title, vendor, product, description, severity, exploited,
@@ -112,7 +131,7 @@ def merge_by_cve(records):
             "ransomware_use": "", "required_action": "", "links": [],
             "customer_action": "", "ms_release": "", "reference_notes": "",
             "vendor_sources": [], "vendor_severity": "", "vendor_score": "",
-            "vendor_exploited": False, "vendor_date": "", "vendor_description": "",
+            "vendor_exploited": False, "vendor_date": "", "vendor_revised": "", "vendor_description": "",
             "vendor_title": "", "vendor_name": "", "advisory_id": "",
             "vendor_action": "", "msisac": None, "nvd_score": "", "nvd_severity": "",
             "nvd_date": "", "variants": [], "vendor_advisories": [], "vendor_exploited_by": [],
@@ -174,7 +193,9 @@ def merge_by_cve(records):
             item["vendor_exploited"] = item["vendor_exploited"] or exploited
             if exploited and variant["vendor"] not in item["vendor_exploited_by"]:
                 item["vendor_exploited_by"].append(variant["vendor"] or VENDOR_NAMES.get(source, source))
-            item["vendor_date"] = max(item["vendor_date"], str(record.get("date_published") or "")[:10])
+            item["vendor_date"] = max(item["vendor_date"], variant["date"])
+            if exploited and variant["date"] >= revisions_since:
+                item["vendor_revised"] = max(item["vendor_revised"], revised_date(record))
         elif source == "msisac":
             notes = record.get("reference_notes") or ""
             item["msisac"] = {
@@ -210,7 +231,8 @@ def merge_by_cve(records):
         msisac_date = item["msisac"]["date"] if item["msisac"] else ""
         # NVD's date is when the CVE was published, not news of it, so it
         # does not count toward the lookback window.
-        item["newest_date"] = max(item["kev_date"], item["ms_date"], item["vendor_date"], msisac_date)
+        item["newest_date"] = max(item["kev_date"], item["ms_date"], item["vendor_date"],
+                                  item["vendor_revised"], msisac_date)
     return list(items.values())
 
 
@@ -532,8 +554,11 @@ def window_cutoffs(profile, today=None):
 
 
 def in_window(item, cutoffs):
+    """An attacked flaw with no date at all is kept: better shown than lost."""
     general, exploited = cutoffs
-    return item["newest_date"] >= (exploited if is_exploited(item) else general)
+    if is_exploited(item):
+        return not item["newest_date"] or item["newest_date"] >= exploited
+    return item["newest_date"] >= general
 
 
 def build_cards(passed, profile):
@@ -656,7 +681,7 @@ def screen(records, profile, today=None):
       counts:  a summary for the run record.
     """
     cutoffs = window_cutoffs(profile, today)
-    merged = merge_by_cve(records)
+    merged = merge_by_cve(records, revision_floor(profile, today))
 
     considered = [item for item in merged if in_window(item, cutoffs)]
     results = []

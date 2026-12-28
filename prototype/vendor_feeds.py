@@ -4,7 +4,9 @@ Sources (all public, no account, key or secret needed):
   - Cisco PSIRT: public CSAF index (RSS) and one CSAF JSON file per advisory
   - Fortinet PSIRT: public RSS feed, plus the CSAF file an item links to when
     the feed text does not name the CVE
-  - Palo Alto Networks: public JSON list of advisories
+  - Palo Alto Networks: public RSS feed, plus the official CVE record (CVE
+    Program) for each CVE that Palo Alto Networks itself assigned. The site's
+    robots.txt disallows its /json pages, so those are not used.
   - MS-ISAC: public advisory feed (RSS); CVE numbers and risk ratings are read
     from each linked advisory page. Public advisories only, never member-only
     material.
@@ -38,12 +40,13 @@ VENDOR_SOURCES = (SOURCE_CISCO, SOURCE_FORTINET, SOURCE_PALOALTO)
 
 CISCO_INDEX_URL = "https://sec.cloudapps.cisco.com/security/center/csaf_20.xml"
 FORTINET_URL = "https://fortiguard.fortinet.com/rss/ir.xml"
-PALOALTO_URL = "https://security.paloaltonetworks.com/json"
+PALOALTO_URL = "https://security.paloaltonetworks.com/rss.xml"
+CVE_RECORD_URL = "https://cveawg.mitre.org/api/cve/{cve}"
 MSISAC_URL = "https://www.cisecurity.org/feed/advisories"
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cve}"
 
 # Limits that keep one run polite to each site and reasonably quick.
-MAX_ADVISORY_FILES = 30     # per source, per run (Cisco, Fortinet, MS-ISAC pages)
+MAX_ADVISORY_FILES = 60     # per source, per run; anything beyond it is reported as a problem
 PAUSE_SECONDS = 1.0         # between per-advisory downloads from one site
 NVD_PAUSE_SECONDS = 6.5     # NVD allows about 5 requests in 30 seconds without a key
 
@@ -126,36 +129,108 @@ def _recent(published, cutoff):
     return not cutoff or not published or published >= cutoff
 
 
+def _revised_note(revised, published=""):
+    """The revision date, kept in reference_notes for screening.revised_date()."""
+    revised = (revised or "")[:10]
+    return f"Revised: {revised}" if revised and revised > (published or "") else ""
+
+
+def _limited(items):
+    """(items to read, how many were left out) under MAX_ADVISORY_FILES."""
+    return items[:MAX_ADVISORY_FILES], max(0, len(items) - MAX_ADVISORY_FILES)
+
+
+def _skipped_note(skipped):
+    return f", {skipped} SKIPPED over the limit of {MAX_ADVISORY_FILES}" if skipped else ""
+
+
 # ---------------------------------------------------------------- CSAF (Cisco, Fortinet)
 
+_AWARE_WORDS = (r"(?:(?:attempted|additional|active|continued|ongoing|limited|very|malicious|in-the-wild|targeted|"
+                r"increasing|number|reports?|instances?|cases?|a|an|of|the|this|some),? ){0,6}")
 _EXPLOITED_TEXT = re.compile(
-    r"\baware of ((attempted|additional|active|continued|ongoing|limited|reports|instances|cases|of|the|this) ){0,4}"
-    r"(exploitation|malicious use|exploits?)\b"
-    r"|\bobserved (this|these|it) to be exploited\b|\bexploited in the wild\b"
-    r"|\bunder active exploitation\b|\bbeing (actively )?exploited\b|\bactively exploit(ed|ing)\b",
+    r"\baware of " + _AWARE_WORDS + r"(?:exploitation|malicious use|exploit attempts?|attacks)\b"
+    r"|\baware of (?:(?:active|limited|reports|of|the|this) ){0,3}exploits?\b(?! code)"
+    r"|\baware of (?:an instance|instances|cases|reports) (?:where|in which|that) [^.;]{0,60}\b(?:was|were|has been|is) exploited\b"
+    r"|\bexploitation\b[^.;]{0,80}\b(?:has been|have been|was|were) (?:observed|reported|detected|confirmed)\b"
+    r"|\bobserved (?:exploit attempts|exploitation|threat activity exploiting)\b"
+    r"|\bobserved (?:this|these|it) to be exploited\b|\bexploited in (?:the wild|attacks)\b"
+    r"|\bunder active exploitation\b|\bbeing (?:actively )?exploited\b|\bactively exploit(?:ed|ing)\b",
     re.IGNORECASE,
 )
 _NOT_AWARE = re.compile(r"\b(not|un)\s*aware of\b", re.IGNORECASE)
+# Words that may stand between "not" and the phrase in a real denial ("has not
+# been observed being exploited"). Any other word breaks the link, so "systems
+# that have not been updated are being exploited" is not read as a denial.
+_DENIAL_GAP = (r"(?:\s+(?:been|be|is|are|was|were|has|have|yet|currently|known|to|observed|seen|reported|reporting|"
+               r"believed|confirmed|considered|that|this|these|the|it|its|as|any|issue|flaw|vulnerability|"
+               r"vulnerabilities|actively|widely|successful|successfully)){0,7}\s*$")
 # Words just before the phrase that turn it into a denial or a possibility.
 _DENIED_BEFORE = re.compile(
-    r"(\b(not|never|if|whether|could|might|may|can|cannot|would)|n't)(\s+[\w-]+){0,3}\s*$"
-    r"|\b(no|without|any) ([\w-]+ ){0,3}(evidence|reports?|indications?|signs?|knowledge)\b.*$", re.IGNORECASE)
+    r"(?:\b(?:not|never|cannot|can|no)|n't)" + _DENIAL_GAP
+    + r"|\b(?:if|whether|could|might|may|would|unlikely|(?:risk|likelihood|chance|possibility) of|prevent|avoid)"
+      r"(?:\s+[\w-]+){0,3}\s*$"
+    r"|\b(?:none|neither)\b.*$"
+    r"|\b(?:no|without|any) (?:[\w-]+ ){0,3}(?:evidence|reports?|indications?|signs?|knowledge|confirmation|cases?|"
+    r"instances?|customers?)\b.*$", re.IGNORECASE)
+# "Two of them", "some of these vulnerabilities": attacks on part of an
+# advisory, without saying which part.
+_ONLY_SOME = re.compile(
+    r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|some|several|\d+) "
+    r"(?:of (?:them|the|these|those)|vulnerabilit(?:y|ies) that belongs? to)\b", re.IGNORECASE)
+
+
+def _clauses(text):
+    """Sentences, also split at "but", so a denial in one half does not hide a
+    report in the other. Feed text sometimes joins sentences without a space
+    ("administrator.This")."""
+    return re.split(r"(?<=[.!?])\s+|(?<=[a-z)][.!?])(?=[A-Z])|,?\s+but\s+", text or "")
+
+
+def _exploited_clauses(text):
+    """The clauses that say the vendor knows of exploitation. A denial or a
+    possibility just before the phrase does not count; another phrase in the
+    same clause still can."""
+    return [clause for clause in _clauses(text) if not _NOT_AWARE.search(clause)
+            and any(not _DENIED_BEFORE.search(clause[:match.start()])
+                    for match in _EXPLOITED_TEXT.finditer(clause))]
 
 
 def _says_exploited(text):
-    """True when advisory text says the vendor knows of exploitation. A denial
-    or a possibility just before the phrase does not count; another phrase in
-    the same text still can."""
-    if not text:
-        return False
-    # Feed text sometimes joins sentences without a space ("administrator.This").
-    for sentence in re.split(r"(?<=[.!?])\s+|(?<=[a-z)][.!?])(?=[A-Z])", text):
-        if _NOT_AWARE.search(sentence):
-            continue
-        for match in _EXPLOITED_TEXT.finditer(sentence):
-            if not _DENIED_BEFORE.search(sentence[:match.start()]):
-                return True
-    return False
+    """True when advisory text says the vendor knows of exploitation."""
+    return bool(_exploited_clauses(text))
+
+
+def exploited_cves(text, cves):
+    """(which of an advisory's CVEs its text reports as exploited, unclear).
+
+    A clause that names CVEs applies to those only. One that speaks of "two of
+    them" without saying which marks none, and sets unclear, unless the
+    advisory has a single CVE. Any other applies to the whole advisory."""
+    cves, found, unclear = set(cves), set(), False
+    for clause in _exploited_clauses(text):
+        named = set(_CVE.findall(clause))
+        if named and (named & cves or not re.search(r"\b(this|these) (vulnerabilit|issue|flaw)", clause, re.I)):
+            found |= named & cves
+        elif _ONLY_SOME.search(clause) and len(cves) > 1:
+            unclear = True
+        else:
+            found |= cves
+    return found, unclear
+
+
+def _exploitation_notes(document):
+    """The parts of a CSAF advisory that speak about attacks."""
+    return " ".join(
+        _clean(n.get("text")) for n in document.get("document", {}).get("notes", [])
+        if "exploit" in (n.get("title") or "").lower() or n.get("category") in ("description", "summary"))
+
+
+def attacks_unclear(document):
+    """True when the advisory reports attacks on some of its CVEs without
+    saying which. None is marked as exploited; the run's note names it."""
+    cves = [v.get("cve") for v in document.get("vulnerabilities") or [] if v.get("cve")]
+    return exploited_cves(_exploitation_notes(document), cves)[1]
 
 
 def parse_csaf(document, source, vendor, url=""):
@@ -167,11 +242,7 @@ def parse_csaf(document, source, vendor, url=""):
     published = (tracking.get("initial_release_date") or tracking.get("current_release_date") or "")[:10]
     notes = doc.get("notes", [])
     summary = next((_clean(n.get("text")) for n in notes if n.get("category") == "summary"), "")
-    exploitation_notes = " ".join(
-        _clean(n.get("text")) for n in notes
-        if "exploit" in (n.get("title") or "").lower() or n.get("category") == "description"
-    )
-    doc_exploited = _says_exploited(exploitation_notes)
+    revised = _revised_note(tracking.get("current_release_date"), published)
     if not url:
         url = next((r.get("url") for r in doc.get("references", [])
                     if r.get("category") == "self" or "Advisory" in (r.get("url") or "")), "")
@@ -179,6 +250,8 @@ def parse_csaf(document, source, vendor, url=""):
 
     records = []
     vulnerabilities = document.get("vulnerabilities", []) or [{}]
+    exploited_here, _ = exploited_cves(
+        _exploitation_notes(document), [vuln.get("cve") or advisory_id for vuln in vulnerabilities])
     for vuln in vulnerabilities:
         cve = vuln.get("cve") or advisory_id
         if not cve:
@@ -198,13 +271,13 @@ def parse_csaf(document, source, vendor, url=""):
                            if t.get("category") == "exploit_status")
         vuln_notes = " ".join(_clean(n.get("text")) for n in vuln.get("notes", [])
                               if n.get("category") in ("description", "summary"))
-        exploited = doc_exploited or _says_exploited(threats)
+        exploited = cve in exploited_here or _says_exploited(threats)
         records.append(_record(
             source=source, cve_id=cve, title=_clean(vuln.get("title")) or title,
             vendor=vendor, product=product, description=vuln_notes or summary,
             severity=severity, exploited="1" if exploited else "0",
             date_published=published, cvss_base=best, source_url=url,
-            source_release=advisory_id,
+            source_release=advisory_id, reference_notes=revised,
         ))
     return records
 
@@ -222,25 +295,31 @@ def parse_cisco_index(xml):
 
 
 def load_cisco(cutoff=""):
-    """Returns (records, note)."""
+    """Returns (records, note, complete). The index carries each advisory's
+    latest revision date, so an older advisory revised inside the window is
+    read too; the screening decides whether it counts."""
     entries = parse_cisco_index(fetch_text(CISCO_INDEX_URL))
-    recent = [e for e in entries if _recent(e[2], cutoff)][:MAX_ADVISORY_FILES]
-    records, failures = [], 0
+    recent, skipped = _limited([e for e in entries if _recent(e[2], cutoff)])
+    records, failures, unclear = [], 0, []
     for number, (advisory_id, link, _) in enumerate(recent, start=1):
         if number % 5 == 0:
             print(f"    {number}/{len(recent)} Cisco advisories read", flush=True)
         page = ("https://sec.cloudapps.cisco.com/security/center/content/"
                 f"CiscoSecurityAdvisory/{advisory_id}")
         try:
-            records.extend(parse_csaf(fetch_json(link), SOURCE_CISCO, "Cisco", page))
+            document = fetch_json(link)
+            records.extend(parse_csaf(document, SOURCE_CISCO, "Cisco", page))
+            if attacks_unclear(document):
+                unclear.append(advisory_id)
         except Exception:
             failures += 1
         time.sleep(PAUSE_SECONDS)
-    records = [r for r in records if _recent(r["date_published"], cutoff)]
-    note = f"{len(entries)} in index, {len(recent)} recent read"
+    note = f"{len(entries)} in index, {len(recent)} recent read{_skipped_note(skipped)}"
+    if unclear:
+        note += f"; attacks reported without naming the CVE: {', '.join(unclear)}"
     if failures:
         note += f", {failures} could not be read"
-    return records, note
+    return records, note, not skipped
 
 
 # ---------------------------------------------------------------- Fortinet
@@ -257,6 +336,8 @@ def parse_fortinet_rss(xml):
         score_match = re.search(r"CVSSv3 Score:\s*([\d.]+)", text)
         score = score_match.group(1) if score_match else ""
         body = re.sub(r"^CVSSv3 Score:\s*[\d.]+\s*", "", text)
+        revised = re.search(r"Revised on (\d{4}-\d{2}-\d{2})", body)
+        published = _rss_date(_tag(block, "pubDate"))
         body = re.sub(r"\s*Revised on .*$", "", body)
         cves = sorted(set(_CVE.findall(body)))
         body = _CVE.sub("", body, count=1).strip() if cves else body
@@ -266,8 +347,9 @@ def parse_fortinet_rss(xml):
             product=", ".join(products) or title, description=body,
             severity=severity_from_score(score),
             exploited="1" if _says_exploited(body) else "0",
-            date_published=_rss_date(_tag(block, "pubDate")), cvss_base=score,
+            date_published=published, cvss_base=score,
             source_url=link, source_release=advisory_id,
+            reference_notes=_revised_note(revised.group(1) if revised else "", published),
         )
         for cve in cves or [advisory_id]:
             records.append(_record(cve_id=cve, **base))
@@ -279,18 +361,22 @@ def parse_fortinet_rss(xml):
 
 
 def load_fortinet(cutoff=""):
-    """Returns (records, note). For recent items rated High or Critical whose
+    """Returns (records, note, complete). For recent items rated High or Critical whose
     feed text names no CVE, the linked CSAF file is read for the CVE numbers;
     if that fails the advisory number stands in for the CVE."""
     records, need_csaf = parse_fortinet_rss(fetch_text(FORTINET_URL))
     records_recent = []
-    looked_up = failures = 0
+    looked_up = failures = skipped = 0
     csaf_for = dict(need_csaf)
     for index, record in enumerate(records):
-        if not _recent(record["date_published"], cutoff):
+        revised = record["reference_notes"].replace("Revised: ", "")
+        if not _recent(max(record["date_published"], revised), cutoff):
             continue
         url = csaf_for.get(index)
-        if url and record["severity"] in ("Critical", "High") and looked_up < MAX_ADVISORY_FILES:
+        wanted = bool(url) and record["severity"] in ("Critical", "High")
+        if wanted and looked_up >= MAX_ADVISORY_FILES:
+            skipped += 1
+        elif wanted:
             looked_up += 1
             if looked_up % 5 == 0:
                 print(f"    {looked_up} Fortinet CSAF files read", flush=True)
@@ -300,7 +386,7 @@ def load_fortinet(cutoff=""):
                 if found:
                     for item in found:
                         # Keep the feed's own wording and score where CSAF lacks them.
-                        for key in ("title", "product", "description", "date_published"):
+                        for key in ("title", "product", "description", "date_published", "reference_notes"):
                             item[key] = record[key] or item[key]
                         if not item["cvss_base"]:
                             item["cvss_base"], item["severity"] = record["cvss_base"], record["severity"]
@@ -312,43 +398,105 @@ def load_fortinet(cutoff=""):
                 failures += 1
             time.sleep(PAUSE_SECONDS)
         records_recent.append(record)
-    note = f"{len(records)} items, {len(records_recent)} recent records, {looked_up} CSAF files read"
+    note = (f"{len(records)} items, {len(records_recent)} recent records, {looked_up} CSAF files read"
+            f"{_skipped_note(skipped)}")
     if failures:
         note += f", {failures} could not be read"
-    return records_recent, note
+    return records_recent, note, not skipped
 
 
 # ---------------------------------------------------------------- Palo Alto Networks
 
-def parse_paloalto(entries):
-    """Palo Alto Networks advisory JSON (a list) to records."""
+def parse_paloalto_rss(xml):
+    """Palo Alto Networks' RSS feed to records from the feed alone: title,
+    rating, link and date. The feed's date is the latest update; it stands in
+    for the publication date where nothing better is known."""
     records = []
-    for entry in entries:
-        advisory_id = entry.get("ID") or ""
+    for block in _ITEM.findall(xml):
+        link = _clean(_tag(block, "link"))
+        advisory_id = link.rstrip("/").rsplit("/", 1)[-1] if link else ""
         if not advisory_id:
             continue
-        rating = _title_case(entry.get("baseSeverity") or entry.get("severity") or "")
-        problem = " ".join(_clean(p.get("value")) for p in entry.get("problem", []) if isinstance(p, dict))
-        solution = " ".join(_clean(p.get("value")) for p in entry.get("solution", []) if isinstance(p, dict))
-        text = " ".join([problem, solution, " ".join(
-            _clean(p.get("value")) for p in entry.get("work_around", []) if isinstance(p, dict))])
+        title = _clean(_tag(block, "title"))
+        rating = re.search(r"\(Severity:\s*(\w+)\)\s*$", title)
+        title = re.sub(r"\s*\(Severity:\s*\w+\)\s*$", "", title)
+        if title.startswith(advisory_id):
+            title = title[len(advisory_id):].strip()
         records.append(_record(
-            source=SOURCE_PALOALTO, cve_id=advisory_id, title=_clean(entry.get("title")),
-            vendor="Palo Alto Networks", product=", ".join(entry.get("product") or []),
-            description=problem, severity=rating,
-            exploited="1" if _says_exploited(text) else "0",
-            date_published=(entry.get("date") or "")[:10],
-            cvss_base=entry.get("baseScore") if isinstance(entry.get("baseScore"), (int, float)) else "",
-            required_action=solution[:4000],
-            source_url=f"https://security.paloaltonetworks.com/{advisory_id}",
-            source_release=advisory_id,
+            source=SOURCE_PALOALTO, cve_id=advisory_id, title=title, vendor="Palo Alto Networks", product=title,
+            severity=_title_case(rating.group(1)) if rating else "", exploited="0",
+            date_published=_rss_date(_tag(block, "pubDate")), source_url=link, source_release=advisory_id,
         ))
     return records
 
 
-def load_paloalto(cutoff=""):
-    records = [r for r in parse_paloalto(fetch_json(PALOALTO_URL)) if _recent(r["date_published"], cutoff)]
-    return records, f"{len(records)} recent advisories"
+def parse_paloalto_cve(document, updated=""):
+    """The official CVE record of a flaw that Palo Alto Networks assigned, or
+    None when someone else assigned it. updated is the RSS feed's date."""
+    meta = document.get("cveMetadata") or {}
+    cve = meta.get("cveId") or ""
+    cna = (document.get("containers") or {}).get("cna") or {}
+    if meta.get("assignerShortName") != "palo_alto" or not cve or not cna:
+        return None
+
+    def text_of(name):
+        values = cna.get(name) or []
+        english = [v for v in values if (v.get("lang") or "en").lower().startswith("en")] or values
+        return " ".join(_clean(v.get("value")) for v in english)
+
+    scores = [data for metric in cna.get("metrics") or [] for key, data in metric.items()
+              if key.startswith("cvssV") and isinstance(data, dict)
+              and isinstance(data.get("baseScore"), (int, float))]
+    best = max(scores, key=lambda s: s["baseScore"]) if scores else {}
+    products, affected = [], []
+    for item in cna.get("affected") or []:
+        name = _clean(item.get("product"))
+        if name and name not in products:
+            products.append(name)
+        statuses = {item.get("defaultStatus")} | {version.get("status") for version in item.get("versions") or []}
+        if name and "affected" in statuses and name not in affected:
+            affected.append(name)
+    published = (cna.get("datePublic") or meta.get("datePublished") or "")[:10]
+    exploited = (_says_exploited(text_of("exploits"))
+                 or any(score.get("exploitMaturity") == "ATTACKED" for score in scores))
+    revised = updated or (cna.get("providerMetadata") or {}).get("dateUpdated")
+    return _record(
+        source=SOURCE_PALOALTO, cve_id=cve, title=_clean(cna.get("title")) or cve, vendor="Palo Alto Networks",
+        product=", ".join(affected or products), description=text_of("descriptions"),
+        severity=_title_case(best.get("baseSeverity")) or severity_from_score(best.get("baseScore")),
+        exploited="1" if exploited else "0", date_published=published, cvss_base=best.get("baseScore"),
+        required_action=text_of("solutions")[:4000],
+        source_url=f"https://security.paloaltonetworks.com/{cve}", source_release=cve,
+        reference_notes=_revised_note(revised, published),
+    )
+
+
+def load_paloalto(cutoff="", also=()):
+    """Returns (records, note, complete). also: Palo Alto Networks CVEs in the
+    CISA catalog, read even when the feed (25 newest items) no longer lists
+    them. When a CVE record cannot be read, the feed's own details are used."""
+    listed = [r for r in parse_paloalto_rss(fetch_text(PALOALTO_URL)) if _recent(r["date_published"], cutoff)]
+    by_id = {r["cve_id"]: r for r in listed}
+    wanted, skipped = _limited([c for c in dict.fromkeys([*also, *by_id]) if _CVE.fullmatch(c)])
+    details, read, failures = {}, 0, 0
+    for number, cve in enumerate(wanted):
+        if number:
+            time.sleep(PAUSE_SECONDS)
+        try:
+            found = parse_paloalto_cve(fetch_json(CVE_RECORD_URL.format(cve=cve)),
+                                       by_id[cve]["date_published"] if cve in by_id else "")
+            read += 1
+        except Exception:
+            found, failures = None, failures + 1
+        if found:
+            details[cve] = found
+    records = [details.get(key) or record for key, record in by_id.items()]
+    records += [record for cve, record in details.items() if cve not in by_id]
+    note = (f"{len(listed)} recent items in the feed, {read} CVE records read, {len(details)} assigned by "
+            f"Palo Alto Networks{_skipped_note(skipped)}")
+    if failures:
+        note += f", {failures} could not be read"
+    return records, note, not skipped
 
 
 # ---------------------------------------------------------------- MS-ISAC
@@ -417,11 +565,13 @@ def msisac_records(entry, details):
 
 
 def load_msisac(cutoff=""):
-    entries = [e for e in parse_msisac_rss(fetch_text(MSISAC_URL)) if _recent(e["date"], cutoff)]
+    """Returns (records, note, complete)."""
+    entries, skipped = _limited(
+        [e for e in parse_msisac_rss(fetch_text(MSISAC_URL)) if _recent(e["date"], cutoff)])
     records, failures = [], 0
-    for number, entry in enumerate(entries[:MAX_ADVISORY_FILES], start=1):
+    for number, entry in enumerate(entries, start=1):
         if number % 5 == 0:
-            print(f"    {number}/{min(len(entries), MAX_ADVISORY_FILES)} MS-ISAC pages read", flush=True)
+            print(f"    {number}/{len(entries)} MS-ISAC pages read", flush=True)
         try:
             details = parse_msisac_page(fetch_text(entry["url"], accept="text/html"))
         except Exception:
@@ -429,10 +579,10 @@ def load_msisac(cutoff=""):
             details = {"cves": [], "risk_small": "", "risk_large": ""}
         records.extend(msisac_records(entry, details))
         time.sleep(PAUSE_SECONDS)
-    note = f"{len(entries)} recent advisories, {len(records)} records"
+    note = f"{len(entries)} recent advisories read, {len(records)} records{_skipped_note(skipped)}"
     if failures:
         note += f", {failures} pages could not be read"
-    return records, note
+    return records, note, not skipped
 
 
 # ---------------------------------------------------------------- NVD

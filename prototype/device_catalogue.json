@@ -3,6 +3,7 @@
  "description": "Kinds of equipment and software a Vermont town office might run, with the makers in each and the rules used to match advisories to them. Generic: not an inventory of any real town. Coverage: 'direct' means the app reads that maker's own security advisories; 'indirect' means it relies on CISA and MS-ISAC.",
  "lookback_days": 45,
  "exploited_lookback_days": 90,
+ "revision_lookback_days": 365,
  "ai_budget": 40,
  "display_limit": 10,
  "categories": [

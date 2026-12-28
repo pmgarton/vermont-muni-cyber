@@ -115,7 +115,8 @@ def _member_block(member):
     # status and wording, so no vendor is credited with another's statement.
     for advisory in member.get("vendor_advisories") or []:
         name = advisory["vendor"] or "Vendor"
-        lines.append(f"{name} security advisory: {advisory['advisory_id']} (published {advisory['date']})")
+        lines.append(f"{name} security advisory: {advisory['advisory_id']} "
+                     f"({'published ' + advisory['date'] if advisory['date'] else 'no date given'})")
         if advisory["title"]:
             lines.append(f"{name} advisory title: {advisory['title']}")
         if advisory["product"] and advisory["product"] != advisory["title"]:

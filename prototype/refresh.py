@@ -439,7 +439,7 @@ def nvd_candidates(records, profile):
     cutoffs = screening.window_cutoffs(profile)
     looked_up = {r["cve_id"] for r in records if r["source"] == "nvd"}
     wanted = []
-    for item in screening.merge_by_cve(records):
+    for item in screening.merge_by_cve(records, screening.revision_floor(profile)):
         if (not screening.in_window(item, cutoffs) or item["cvss_base"] or item["cve_id"] in looked_up
                 or not item["cve_id"].startswith("CVE-")):
             continue
@@ -511,9 +511,15 @@ def run(started_by, screen_only=False, with_cards=True):
             print(f"Downloading {name}...")
             try:
                 # Vendors' own reports of attacks need the longer window.
-                found, detail = loader(cutoff if source == "msisac" else exploited_cutoff)
+                options = {}
+                if source == "paloalto":
+                    options["also"] = [r["cve_id"] for r in kev if r["vendor"].startswith("Palo Alto")
+                                       and r["date_published"] >= exploited_cutoff]
+                found, detail, complete = loader(cutoff if source == "msisac" else exploited_cutoff, **options)
                 vendor_records.extend(found)
-                health[source] = {"name": name, "count": len(found), "ok": len(found) > 0, "note": detail}
+                # A feed cut short by the file limit is a problem too, not a detail.
+                health[source] = {"name": name, "count": len(found), "ok": len(found) > 0 and complete,
+                                  "note": detail}
                 print(f"  {len(found)} records ({detail}).")
             except Exception as error:
                 health[source] = {"name": name, "count": 0, "ok": False,
