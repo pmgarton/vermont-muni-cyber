@@ -1,13 +1,15 @@
 {
- "catalogue_version": "device catalogue draft 4 (2026-12-21)",
+ "catalogue_version": "device catalogue draft 5 (2026-12-28)",
  "description": "Kinds of equipment and software a Vermont town office might run, with the makers in each and the rules used to match advisories to them. Generic: not an inventory of any real town. Coverage: 'direct' means the app reads that maker's own security advisories; 'indirect' means it relies on CISA and MS-ISAC.",
  "lookback_days": 45,
+ "exploited_lookback_days": 90,
  "ai_budget": 40,
  "display_limit": 10,
  "categories": [
   {
    "id": "windows",
    "name": "Windows computers and servers",
+   "ask": "Windows computers",
    "exclude": [
     "Xbox",
     "Azure",
@@ -48,6 +50,7 @@
   {
    "id": "office",
    "name": "Office, email and documents",
+   "ask": "{maker}",
    "exclude": [
     "Dynamics",
     "Visio",
@@ -83,7 +86,8 @@
         "Agents"
        ]
       }
-     ]
+     ],
+     "ask": "Microsoft Office or Microsoft 365"
     },
     {
      "id": "google-workspace",
@@ -106,6 +110,7 @@
   {
    "id": "exchange",
    "name": "Exchange email server (on site)",
+   "ask": "an Exchange email server of our own",
    "exclude": [
     "Internet Key Exchange",
     "IKE"
@@ -129,6 +134,7 @@
   {
    "id": "browsers",
    "name": "Web browsers",
+   "ask": "the {maker} browser",
    "exclude": [],
    "makers": [
     {
@@ -191,6 +197,7 @@
   {
    "id": "pdf",
    "name": "PDF software",
+   "ask": "{maker}",
    "exclude": [],
    "makers": [
     {
@@ -222,6 +229,7 @@
   {
    "id": "phones",
    "name": "Phones and tablets",
+   "ask": "{maker} phones or tablets",
    "exclude": [],
    "makers": [
     {
@@ -240,7 +248,8 @@
        ],
        "also_description": true
       }
-     ]
+     ],
+     "ask": "iPhones or iPads"
     },
     {
      "id": "android",
@@ -265,13 +274,15 @@
         "Galaxy"
        ]
       }
-     ]
+     ],
+     "ask": "Android phones or tablets"
     }
    ]
   },
   {
    "id": "phone_system",
    "name": "Office phone system",
+   "ask": "{maker} phones or phone systems",
    "exclude": [],
    "makers": [
     {
@@ -439,6 +450,7 @@
   {
    "id": "mac",
    "name": "Mac computers",
+   "ask": "Mac computers",
    "exclude": [],
    "makers": [
     {
@@ -460,6 +472,7 @@
   {
    "id": "firewalls",
    "name": "Firewalls and VPN",
+   "ask": "{maker} firewalls or VPNs",
    "exclude": [],
    "makers": [
     {
@@ -688,6 +701,7 @@
   {
    "id": "routers",
    "name": "Routers, switches and Wi-Fi",
+   "ask": "{maker} routers, switches or Wi-Fi",
    "exclude": [],
    "makers": [
     {
@@ -891,6 +905,7 @@
   {
    "id": "nas",
    "name": "Network storage (NAS)",
+   "ask": "{maker} network storage",
    "exclude": [],
    "makers": [
     {
@@ -1001,6 +1016,7 @@
   {
    "id": "backup",
    "name": "Backup",
+   "ask": "{maker} for backups",
    "exclude": [
     "cPanel",
     "Plesk",
@@ -1048,7 +1064,8 @@
         "Backup"
        ]
       }
-     ]
+     ],
+     "ask": "Barracuda Backup"
     },
     {
      "id": "veritas",
@@ -1103,6 +1120,7 @@
   {
    "id": "remote_tools",
    "name": "IT provider remote tools",
+   "ask": "{maker} for remote support",
    "exclude": [],
    "makers": [
     {
@@ -1224,6 +1242,7 @@
   {
    "id": "identity",
    "name": "Sign-in and identity",
+   "ask": "{maker} for sign-in",
    "exclude": [],
    "makers": [
     {
@@ -1241,7 +1260,8 @@
         "Azure AD"
        ]
       }
-     ]
+     ],
+     "ask": "Microsoft Entra or Active Directory for sign-in"
     },
     {
      "id": "cisco-duo",
@@ -1288,6 +1308,7 @@
   {
    "id": "antivirus",
    "name": "Antivirus and endpoint protection",
+   "ask": "{maker} to protect our computers",
    "exclude": [],
    "makers": [
     {
@@ -1386,6 +1407,7 @@
   {
    "id": "email_security",
    "name": "Email security",
+   "ask": "{maker} to filter email",
    "exclude": [],
    "makers": [
     {
@@ -1483,6 +1505,7 @@
   {
    "id": "virtualisation",
    "name": "Servers and virtualisation",
+   "ask": "{maker} for virtual servers",
    "exclude": [],
    "makers": [
     {
@@ -1521,6 +1544,7 @@
   {
    "id": "printers",
    "name": "Printers and copiers",
+   "ask": "{maker} printers or copiers",
    "exclude": [],
    "makers": [
     {

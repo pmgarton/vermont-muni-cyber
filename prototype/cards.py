@@ -25,16 +25,16 @@ RULE_TEXT = (
     "Critical or High or reports it exploited OR MS-ISAC rates the risk to small "
     "government entities High; the MS-ISAC rating does not apply to Microsoft's own "
     "fixes). NIST NVD scores are used only for ranking. Items published before the "
-    "lookback window are not considered. Items Microsoft marks 'Customer Action "
+    "lookback window are not considered; flaws known to be used in attacks have a longer window. Items Microsoft marks 'Customer Action "
     "Required: No' are set aside unless they are in the CISA catalog. Microsoft's "
     "fixes are combined into one card per update family (Windows, Office, Exchange, "
-    "Edge); an older release is replaced by the newest one when the newer release covers "
+    "Edge, Hyper-V) and release; an older release is replaced by the newest one when the newer release covers "
     "the same products, and is kept when it holds a fix known to be exploited; a vendor or MS-ISAC advisory "
-    "covering several CVEs is one card. Every card is ranked: known ransomware use or "
+    "covering several CVEs is one card, and so are CISA-only flaws in one product added on the same day. Every card is ranked: known ransomware use or "
     "exploitation confirmed by Microsoft or the vendor first, then other items in the "
     "CISA catalog, then the rest; within each group newest first, then highest "
     "severity score. All cards are listed; AI-written text goes to the top cards, "
-    "every exploited card and the most urgent card for each category and maker, up to "
+    "every exploited card inside the normal window and the most urgent card for each category and maker, up to "
     "the AI budget. The urgency label follows the same three groups."
 )
 
@@ -175,6 +175,22 @@ def build_source_text(card):
             f"Of these, known to be exploited: {sum(1 for m in members if m['in_kev'] or m['vendor_exploited'])}",
             "",
             f"Details of {len(shown)} of them (known exploited first, then highest score):",
+        ]
+        for member in shown:
+            parts.extend(["", _member_block(member)])
+        return "\n".join(parts)
+
+    if card["kind"] == "kev_group":
+        first = members[0]
+        shown = members[:MAX_MEMBERS_IN_PROMPT]
+        parts = [
+            f"Type of notice: {len(members)} flaws in one product, added to the CISA Known Exploited "
+            "Vulnerabilities catalog on the same day, combined into one notice.",
+            f"Vendor and product: {first['vendor']} {first['product']}",
+            f"Kinds of equipment it concerns: {', '.join(card.get('categories') or [first['profile_item_name']])}",
+            f"All {len(members)} are known to be exploited (CISA catalog, added {first['kev_date']}).",
+            "",
+            f"Details of {len(shown)} of them (highest score first):",
         ]
         for member in shown:
             parts.extend(["", _member_block(member)])

@@ -129,19 +129,33 @@ def _recent(published, cutoff):
 # ---------------------------------------------------------------- CSAF (Cisco, Fortinet)
 
 _EXPLOITED_TEXT = re.compile(
-    r"(?<!not )(?<!n't )\b(aware of (attempted |active |limited )?(exploitation|malicious use|"
-    r"exploits?)|observed (this|these|it) to be exploited|exploited in the wild)",
+    r"\baware of ((attempted|additional|active|continued|ongoing|limited|reports|instances|cases|of|the|this) ){0,4}"
+    r"(exploitation|malicious use|exploits?)\b"
+    r"|\bobserved (this|these|it) to be exploited\b|\bexploited in the wild\b"
+    r"|\bunder active exploitation\b|\bbeing (actively )?exploited\b|\bactively exploit(ed|ing)\b",
     re.IGNORECASE,
 )
-_NOT_EXPLOITED_TEXT = re.compile(r"\bnot aware of\b", re.IGNORECASE)
+_NOT_AWARE = re.compile(r"\b(not|un)\s*aware of\b", re.IGNORECASE)
+# Words just before the phrase that turn it into a denial or a possibility.
+_DENIED_BEFORE = re.compile(
+    r"(\b(not|never|if|whether|could|might|may|can|cannot|would)|n't)(\s+[\w-]+){0,3}\s*$"
+    r"|\b(no|without|any) ([\w-]+ ){0,3}(evidence|reports?|indications?|signs?|knowledge)\b.*$", re.IGNORECASE)
 
 
 def _says_exploited(text):
-    """True when advisory text says the vendor knows of exploitation."""
+    """True when advisory text says the vendor knows of exploitation. A denial
+    or a possibility just before the phrase does not count; another phrase in
+    the same text still can."""
     if not text:
         return False
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    return any(_EXPLOITED_TEXT.search(s) and not _NOT_EXPLOITED_TEXT.search(s) for s in sentences)
+    # Feed text sometimes joins sentences without a space ("administrator.This").
+    for sentence in re.split(r"(?<=[.!?])\s+|(?<=[a-z)][.!?])(?=[A-Z])", text):
+        if _NOT_AWARE.search(sentence):
+            continue
+        for match in _EXPLOITED_TEXT.finditer(sentence):
+            if not _DENIED_BEFORE.search(sentence[:match.start()]):
+                return True
+    return False
 
 
 def parse_csaf(document, source, vendor, url=""):

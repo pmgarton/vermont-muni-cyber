@@ -297,6 +297,7 @@ def _catalogue_setting(name, default):
 
 
 DISPLAY_LIMIT = _catalogue_setting("display_limit", 10)
+STALE_DAYS = 14             # after this the page warns that the bulletins are old
 
 
 def published_state():
@@ -330,19 +331,19 @@ def published_state():
 
 
 def read_cards(state):
-    """Return (ok, message, cards, run_catalogue_version) for the run chosen by published_state():
+    """Return (ok, message, cards, run_info) for the run chosen by published_state():
     every possible notice of that run, most urgent first, each with the
     category-and-maker pairs it concerns. The viewer's browser filters them;
     nothing about the viewer's choices reaches the server. A notice without AI
     text is shown with its original advisory title. Never raises."""
     kind, run_id = state
     if kind == "error":
-        return False, "The notices could not be read.", [], ""
+        return False, "The notices could not be read.", [], {}
     if kind == "none":
         return False, ("The first refresh with the new layout has not finished yet. "
-                       "Notices will appear when it has."), [], ""
+                       "Notices will appear when it has."), [], {}
     if kind == "legacy":
-        return False, "The database needs sql/006_catalogue_tags.sql before notices can be shown.", [], ""
+        return False, "The database needs sql/006_catalogue_tags.sql before notices can be shown.", [], {}
     try:
         from mssql_python import connect
 
@@ -369,22 +370,22 @@ def read_cards(state):
             tags = {}
             for card_key, category_id, maker_id in cursor.fetchall():
                 tags.setdefault(card_key, []).append((category_id, maker_id))
-            cursor.execute("SELECT profile_version FROM dbo.refresh_runs WHERE id = ?", (run_id,))
-            found_version = cursor.fetchone()
-            run_catalogue = (found_version[0] if found_version else "") or ""
+            cursor.execute("SELECT profile_version, started_at FROM dbo.refresh_runs WHERE id = ?", (run_id,))
+            run_row = cursor.fetchone() or ("", None)
+            run_info = {"catalogue": run_row[0] or "", "updated": run_row[1]}
         finally:
             conn.close()
         if not found:
-            return False, "No notices are ready for this run.", [], ""
+            return False, "No notices are ready for this run.", [], {}
         for card in found:
             card["tags"] = sorted(tags.get(card["card_key"], []))
         written = sum(1 for card in found if card["headline"])
         message = (f"{len(found)} possible notices this period (run {run_id}); {written} have AI-written "
                    f"text. Without any choices, the {min(DISPLAY_LIMIT, len(found))} most urgent are shown.")
-        return True, message, found, run_catalogue
+        return True, message, found, run_info
     except Exception:
         app.logger.exception("Cards could not be read")
-        return False, "The notices could not be read.", [], ""
+        return False, "The notices could not be read.", [], {}
 
 
 def read_ms_handled(state=("legacy", None)):
@@ -524,6 +525,33 @@ MAKER_NAMES = {(c["id"], m["id"]): m["name"]
                for c in CATALOGUE.get("categories", []) for m in c["makers"]}
 
 
+def _ask_phrase(category, maker):
+    """How a question names this equipment: "do we use Cisco firewalls or VPNs?"
+    """
+    name = re.sub(r"\s*\([^)]*\)", "", maker["name"]).replace(" and ", " or ")
+    return (maker.get("ask") or category.get("ask") or "{maker}").replace("{maker}", name)
+
+
+def _updated_html(started, now=None):
+    """The date the public sources were last read, in Vermont time, with a
+    warning when that is more than STALE_DAYS ago."""
+    if not started:
+        return ""
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+
+        local = started.astimezone(ZoneInfo("America/New_York"))
+    except Exception:  # no time zone data in the image
+        local = started
+    text = f"Bulletins last updated {local.day} {local.strftime('%B %Y')}."
+    if (now - started).days > STALE_DAYS:
+        return f'<p class="warn" id="updated">{text} Newer warnings may be missing.</p>'
+    return f'<p class="small" id="updated">{text}</p>'
+
+
 def _panel_data(run_catalogue=""):
     """What the selection panel needs, as JSON for the page's own script."""
     data = {
@@ -534,7 +562,7 @@ def _panel_data(run_catalogue=""):
                      "categories": p["categories"]} for p in CATALOGUE.get("presets", [])],
         "optional_any_size": CATALOGUE.get("optional_any_size", []),
         "categories": [{"id": c["id"], "name": c["name"],
-                        "makers": [{"id": m["id"], "name": m["name"],
+                        "makers": [{"id": m["id"], "name": m["name"], "ask": _ask_phrase(c, m),
                                     "direct": m.get("coverage") == "direct"} for m in c["makers"]]}
                        for c in CATALOGUE.get("categories", [])],
     }
@@ -691,7 +719,7 @@ def home():
     waking = bool(CONNECTION_STRING) and not ok
     # While the database wakes, skip the other reads so the page loads sooner.
     state = ("error", None) if waking else published_state()
-    cards_ok, cards_message, card_rows, run_catalogue = read_cards(state)
+    cards_ok, cards_message, card_rows, run_info = read_cards(state)
     cards_html = "".join(_card_html(card) for card in card_rows)
     handled_html = "" if waking else _handled_html(*read_ms_handled(state))
     if waking:
@@ -701,7 +729,7 @@ def home():
             'you have not chosen to remember are lost when the page reloads.</p>'
             '<button type="button" id="waking-reload" hidden>Reload now</button></div>')
     else:
-        bulletins_note = "" if cards_ok else f'<p class="warn">{escape(cards_message)}</p>'
+        bulletins_note = _updated_html(run_info.get("updated")) if cards_ok else f'<p class="warn">{escape(cards_message)}</p>'
     panel_html = ""
     if card_rows and SCRIPTS and CATALOGUE.get("categories") and CATALOGUE.get("presets"):
         panel_html = f"""
@@ -719,7 +747,7 @@ def home():
     <button type="button" data-view="advanced" aria-pressed="false">Advanced view</button>
   </div>
   <div id="easy-view" hidden></div>
-  <script type="application/json" id="panel-data">{_panel_data(run_catalogue)}</script>"""
+  <script type="application/json" id="panel-data">{_panel_data(run_info.get("catalogue", ""))}</script>"""
     scripts = "".join(f"<script>{text}</script>\n" for text in SCRIPTS)
     body = f"""  <h1>Municipal Cybersecurity Dashboard</h1>
   <p class="note intro"><strong>Prototype.</strong> Find out where your town stands on cybersecurity, what to do
@@ -829,13 +857,16 @@ def how_it_works():
   Vulnerabilities catalog, or Microsoft reports it exploited, or Microsoft rates it Critical, or Cisco, Fortinet
   or Palo Alto Networks rates it Critical or High or reports it exploited, or MS-ISAC rates the risk to small
   government entities High). NIST NVD scores are used only for ranking. Fixes Microsoft
-  applies on its own side are set aside. Microsoft's own fixes are combined into one notice per product family
-  (Windows, Office, Exchange, Edge). An older monthly release is replaced by the newest one when that is
+  applies on its own side are set aside. Items count for {CATALOGUE.get("lookback_days", 45)} days after
+  publication, and flaws known to be used in attacks for {CATALOGUE.get("exploited_lookback_days", 90)} days. Microsoft's own fixes are combined into one notice per product family
+  (Windows, Office,
+  Exchange, Edge, Hyper-V) and monthly release. An older release is replaced by the newest one when that is
   expected to include its fixes (Windows, Edge and Exchange updates are cumulative; an Office release only
   when it covers the same Office applications), and is kept, with a request to confirm its fixes are
-  installed, when it holds a fix known to be exploited. A vendor or MS-ISAC advisory covering several CVEs becomes one notice.
-  Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice
-  with confirmed exploitation, and to the most urgent notice for each kind of equipment and maker, up to a
+  installed, when it holds a fix known to be exploited. A vendor or MS-ISAC advisory covering several CVEs
+  becomes one notice, and so do flaws in one product that CISA added to its catalog on the same day.
+  Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice about
+  a flaw used in attacks and dated inside the normal window, and to the most urgent notice for each kind of equipment and maker, up to a
   budget of about 40 per run. Notices are ranked: known ransomware use or exploitation confirmed
   by Microsoft or the vendor first, then other items in the CISA catalog, then the rest; newest first, then
   highest severity score, within each group.</p>
@@ -845,8 +876,8 @@ def how_it_works():
   {screen_table}
   <h2>Advisory feeds</h2>
   <p class="tech"><code>refresh.py</code> downloads the CISA Known Exploited Vulnerabilities JSON catalog,
-  the Microsoft Security Response Center CVRF v3 documents for this month and last (CVEs Microsoft itself
-  issued), Cisco's CSAF advisories, Fortinet's PSIRT feed, Palo Alto Networks' advisory JSON and MS-ISAC's
+  the Microsoft Security Response Center CVRF v3 documents for this month and last (CVEs
+  Microsoft itself issued; from older months, only those reported exploited), Cisco's CSAF advisories, Fortinet's PSIRT feed, Palo Alto Networks' advisory JSON and MS-ISAC's
   public advisories (CVE numbers and government risk ratings read from each advisory page), and upserts
   them into <code>dbo.advisories</code> through a staging table, one row per source and CVE. For a few
   kept CVEs that no source scores, it looks up the score at NIST NVD (keyless, rate-limited). All sources

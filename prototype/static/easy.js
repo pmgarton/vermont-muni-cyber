@@ -36,7 +36,7 @@
     detail.items.forEach(function (item) {
       var g = byKey[item.key];
       if (!g) {
-        g = byKey[item.key] = { cat: item.cat, category: item.category, maker: item.maker, specific: item.specific, tier: 0, items: [], pillar: null };
+        g = byKey[item.key] = { cat: item.cat, category: item.category, maker: item.maker, ask: item.ask, specific: item.specific, tier: 0, items: [], pillar: null };
         list.push(g);
       }
       g.items.push(item);
@@ -54,8 +54,8 @@
   function sentence(g) {
     var n = g.items.length, what = n === 1 ? "this bulletin" : "these " + n + " bulletins";
     var when = g.tier === 2 ? "today" : (g.tier === 1 ? "this week" : "at the next regular update");
-    return g.specific ? "Ask your IT provider to confirm " + when + " that your " + g.maker + " products are updated for " + what + "."
-      : "Ask your IT provider " + when + ": do we use " + g.maker + "? If so, are we updated for " + what + "?";
+    return "Ask your IT provider " + when + ": " + (g.specific ? "we use " + g.ask + ". Are" : "do we use " + g.ask + "? If so, are") +
+      " we updated for " + what + "?";
   }
   function why(g) {
     return g.tier === 2 ? "Attackers are using at least one of these flaws now." :

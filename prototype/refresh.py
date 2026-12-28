@@ -19,7 +19,6 @@ import os
 import sys
 import time
 import traceback
-from datetime import date, timedelta
 
 try:
     from dotenv import load_dotenv
@@ -303,7 +302,11 @@ def screen_and_save(cursor, run_id):
     for card in all_cards:
         first = card["members"][0]
         if card["kind"] == "microsoft_monthly":
-            title = f"Microsoft {card.get('family_name') or 'monthly'} updates: {len(card['members'])} fixes combined"
+            count = len(card["members"])
+            title = (f"Microsoft {card.get('family_name') or 'monthly'} updates, {first['ms_release']}: "
+                     f"{count} {'fix' if count == 1 else 'fixes combined'}")
+        elif card["kind"] == "kev_group":
+            title = f"{first['vendor']} {first['product']}: {len(card['members'])} flaws used in attacks"
         elif card["kind"] == "advisory" and len(card["members"]) > 1:
             title = f"{first.get('vendor_title') or first['title']} ({len(card['members'])} CVEs)"
         else:
@@ -326,7 +329,8 @@ def screen_and_save(cursor, run_id):
     note = (
         f"{counts['distinct_cves']} distinct vulnerabilities; "
         f"{counts['in_window']} published since {counts['cutoff']} "
-        f"({profile['lookback_days']} days); {counts['matched_profile']} matched "
+        f"({profile['lookback_days']} days), or used in attacks and published since "
+        f"{counts['exploited_cutoff']}; {counts['matched_profile']} matched "
         f"the device catalogue; {counts['passed_cves']} CVEs passed the keep rule "
         f"(and {counts['set_aside']} more would have, but Microsoft fixes them on its own side; they "
         f"are among the items under \"No action needed\"), "
@@ -432,11 +436,11 @@ def read_stored(cursor):
 def nvd_candidates(records, profile):
     """CVEs that will be screened in, have no score from any source, and have
     not been looked up before: the ones an NVD score would help rank."""
-    cutoff = (date.today() - timedelta(days=int(profile["lookback_days"]))).isoformat()
+    cutoffs = screening.window_cutoffs(profile)
     looked_up = {r["cve_id"] for r in records if r["source"] == "nvd"}
     wanted = []
     for item in screening.merge_by_cve(records):
-        if (item["newest_date"] < cutoff or item["cvss_base"] or item["cve_id"] in looked_up
+        if (not screening.in_window(item, cutoffs) or item["cvss_base"] or item["cve_id"] in looked_up
                 or not item["cve_id"].startswith("CVE-")):
             continue
         if item["customer_action"] == "No" and not item["in_kev"]:
@@ -489,7 +493,14 @@ def run(started_by, screen_only=False, with_cards=True):
         print(f"  {len(msrc)} Microsoft-issued entries from {', '.join(releases) or 'no release'}.")
 
         profile = screening.load_catalogue()
-        cutoff = (date.today() - timedelta(days=int(profile["lookback_days"]))).isoformat()
+        cutoff, exploited_cutoff = screening.window_cutoffs(profile)
+        # Older Microsoft releases: only the fixes Microsoft reports as exploited.
+        known = {r["cve_id"] for r in msrc}
+        older_ids = [r for r in feeds.msrc_release_ids(since=exploited_cutoff) if r not in feeds.msrc_release_ids()]
+        older, older_found = feeds.load_msrc(older_ids) if older_ids else ([], [])
+        older = [r for r in older if r["exploited"] == "1" and r["cve_id"] not in known]
+        msrc += older
+        print(f"  {len(older)} more reported exploited, from {', '.join(older_found) or 'no older release'}.")
         health = {
             "cisa_kev": {"name": "CISA Known Exploited Vulnerabilities", "count": len(kev), "ok": True, "note": ""},
             "msrc": {"name": "Microsoft security updates", "count": len(msrc), "ok": True,
@@ -499,7 +510,8 @@ def run(started_by, screen_only=False, with_cards=True):
         for source, name, loader in VENDOR_LOADERS:
             print(f"Downloading {name}...")
             try:
-                found, detail = loader(cutoff)
+                # Vendors' own reports of attacks need the longer window.
+                found, detail = loader(cutoff if source == "msisac" else exploited_cutoff)
                 vendor_records.extend(found)
                 health[source] = {"name": name, "count": len(found), "ok": len(found) > 0, "note": detail}
                 print(f"  {len(found)} records ({detail}).")

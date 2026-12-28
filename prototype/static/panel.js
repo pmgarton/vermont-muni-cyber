@@ -306,7 +306,7 @@
       var tag = best || card.tags[0] || { cat: "", maker: "" };
       var c = catById[tag.cat], m = c && c.makerById[tag.maker];
       items.push({ node: card.node, title: card.title, tier: card.tier, cat: tag.cat, key: tag.cat + "/" + tag.maker,
-        category: c ? c.name : "Other equipment", maker: m ? m.name : (tag.maker || "other products"),
+        category: c ? c.name : "Other equipment", maker: m ? m.name : (tag.maker || "other products"), ask: m ? m.ask : (tag.maker || "these products"),
         specific: !everything && !!c && (c.makers.length === 1 || count(state[tag.cat]) < c.makers.length) });
     });
     var handled = document.querySelector("details.handled");

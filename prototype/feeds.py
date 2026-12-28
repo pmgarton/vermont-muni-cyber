@@ -178,11 +178,14 @@ def parse_msrc(document, microsoft_only=True):
     return records
 
 
-def msrc_release_ids(today=None, months=2):
+def msrc_release_ids(today=None, months=2, since=""):
     """Release names for this month and the ones before it, newest first,
-    for example ['2026-Dec', '2026-Nov']."""
+    for example ['2026-Dec', '2026-Nov']. With since (YYYY-MM-DD), every
+    month back to that date is included when that is more than `months`."""
     today = today or date.today()
     year, month = today.year, today.month
+    if since:
+        months = max(months, (year - int(since[:4])) * 12 + month - int(since[5:7]) + 1)
     names = []
     for _ in range(months):
         names.append(f"{year}-{_MONTHS[month - 1]}")

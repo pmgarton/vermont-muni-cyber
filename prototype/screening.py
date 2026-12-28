@@ -31,6 +31,7 @@ Practical additions (2026-12-04, revised 2026-12-21):
       newest first, then highest severity score); `ai_budget` cards get an
       AI-written notice, chosen by allocate_ai_budget.
 """
+import hashlib
 import json
 import os
 import re
@@ -357,8 +358,9 @@ MICROSOFT_FAMILIES = {
     "office": "Office and Microsoft 365",
     "exchange": "Exchange Server",
     "browsers": "Microsoft Edge",
+    "hyperv": "Hyper-V",
 }
-_MS_SEPARATE = ["Hyper-V", "Defender", "Entra", "Azure", "Android", "iOS", "macOS", "Mac", "SDK",
+_MS_SEPARATE = ["Defender", "Entra", "Azure", "Android", "iOS", "macOS", "Mac", "SDK",
                 "Agents", "Linux"]
 _OFFICE_TERMS = ["Office", "Excel", "Word", "Outlook", "PowerPoint", "OneNote", "Microsoft Access",
                  "Teams", "Microsoft 365", "OneDrive"]
@@ -367,8 +369,9 @@ _OFFICE_TERMS = ["Office", "Excel", "Word", "Outlook", "PowerPoint", "OneNote", 
 def microsoft_family(item):
     """The Microsoft update family a Microsoft-issued fix belongs to, decided
     from Microsoft's own product family and title, not from catalogue order.
-    Returns '' when the fix is not part of one of the four families whose
-    monthly updates are cumulative; such fixes stay as separate notices."""
+    Hyper-V is its own family, because only offices with virtual servers need
+    it. Returns '' for products updated on their own schedule; such fixes stay
+    as separate notices."""
     if "msrc" not in item["sources"] or not item.get("ms_release"):
         return ""
     product = item.get("product") or ""
@@ -378,6 +381,8 @@ def microsoft_family(item):
     # cumulative desktop updates, stay as separate notices.
     if any(_has_term(term, both) for term in _MS_SEPARATE):
         return ""
+    if _has_term("Hyper-V", both):
+        return "hyperv"
     if _has_term("Exchange Server", title):
         return "exchange"
     if product == "Browser" or _has_term("Edge", title):
@@ -450,6 +455,8 @@ def _covers(newer, older):
     one's fixes. Uncertain coverage counts as not covered."""
     if older["family"] in CUMULATIVE_FAMILIES:
         return True
+    if older["family"] != "office":
+        return False
     older_apps, older_generic = _office_apps(older)
     newer_apps, _ = _office_apps(newer)
     return bool(older_apps) and not older_generic and older_apps <= newer_apps
@@ -500,13 +507,45 @@ def _newest_monthly_only(cards):
     return kept
 
 
+def _kev_group_key(item):
+    """One key for CISA-only flaws in the same product, for the same equipment,
+    added to the catalog on the same day. At most 60 characters."""
+    pairs = sorted((m["category_id"], m["maker_id"]) for m in item["matches"])
+    exact = json.dumps([item["vendor"], item["product"], pairs])
+    name = re.sub(r"[^a-z0-9]+", "-", f"{item['vendor']} {item['product']}".lower()).strip("-")[:32]
+    return f"kev-{name}-{hashlib.sha256(exact.encode('utf-8')).hexdigest()[:8]}-{item['kev_date'][:10]}"
+
+
+def is_exploited(item):
+    """CISA, Microsoft or the vendor says the flaw has been used in attacks."""
+    return bool(item["in_kev"] or item["ms_exploited"] or item["vendor_exploited"])
+
+
+def window_cutoffs(profile, today=None):
+    """(general, exploited): the oldest dates considered. Flaws known to be used
+    in attacks stay longer, because an office that missed the update is still
+    exposed."""
+    today = today or date.today()
+    general = int(profile["lookback_days"])
+    exploited = max(general, int(profile.get("exploited_lookback_days", general)))
+    return tuple((today - timedelta(days=days)).isoformat() for days in (general, exploited))
+
+
+def in_window(item, cutoffs):
+    general, exploited = cutoffs
+    return item["newest_date"] >= (exploited if is_exploited(item) else general)
+
+
 def build_cards(passed, profile):
     """Group the items that passed the keep rule into cards.
 
     Microsoft's own fixes become one card per product family and monthly
     release (card_key 'microsoft-<category>-<release>', for example
     microsoft-windows-2026-Dec); older releases are dropped only as
-    _newest_monthly_only allows. A vendor or MS-ISAC advisory covering several CVEs is one card.
+    _newest_monthly_only allows. A vendor or MS-ISAC advisory covering several
+    CVEs is one card. Flaws known only from the CISA catalog are one card when
+    they are in the same product, concern the same equipment and were added on
+    the same day.
     Every other item is its own card (card_key = the CVE id). Each card
     carries the category-and-maker pairs of its members.
     """
@@ -520,6 +559,8 @@ def build_cards(passed, profile):
         elif advisory and not item["in_kev"] and "msrc" not in item["sources"]:
             # One vendor or MS-ISAC advisory often covers several CVEs; one card.
             key, kind = advisory, "advisory"
+        elif item["in_kev"] and not item["vendor_sources"] and "msrc" not in item["sources"]:
+            key, kind = _kev_group_key(item), "kev_group"
         else:
             key, kind = item["cve_id"], "single"
         card = groups.setdefault(key, {"card_key": key, "kind": kind, "members": [],
@@ -527,6 +568,9 @@ def build_cards(passed, profile):
                                        "family_name": MICROSOFT_FAMILIES.get(family, "")})
         card["members"].append(item)
     cards = list(groups.values())
+    for card in cards:
+        if card["kind"] == "kev_group" and len(card["members"]) == 1:
+            card["kind"], card["card_key"] = "single", card["members"][0]["cve_id"]
     cards = _newest_monthly_only(cards)
     for card in cards:
         members = card["members"]
@@ -563,13 +607,12 @@ def build_cards(passed, profile):
     return cards
 
 
-def allocate_ai_budget(cards, budget, display_limit):
+def allocate_ai_budget(cards, budget, display_limit, recent_from=""):
     """Choose which cards get an AI-written notice, within the budget.
 
     Order of choice: the overall top cards (so the default view is always
     written), every card known to be exploited (CISA catalog, Microsoft or
-    the vendor), the most urgent
-    card in each category, the most urgent card for each category-and-maker
+    the vendor) and dated on or after recent_from, the most urgent card in each category, the most urgent card for each category-and-maker
     pair, then the rest by rank. Cards outside the budget are still listed
     on the page with their original advisory title and link."""
     chosen = []
@@ -581,7 +624,7 @@ def allocate_ai_budget(cards, budget, display_limit):
     for card in cards[:display_limit]:
         add(card)
     for card in cards:
-        if card["exploited"]:
+        if card["exploited"] and card["newest_date"] >= recent_from:
             add(card)
     seen_categories, seen_pairs = set(), set()
     for card in cards:
@@ -612,14 +655,13 @@ def screen(records, profile, today=None):
                (category-and-maker pairs) and in_ai_budget.
       counts:  a summary for the run record.
     """
-    today = today or date.today()
-    cutoff = (today - timedelta(days=int(profile["lookback_days"]))).isoformat()
+    cutoffs = window_cutoffs(profile, today)
     merged = merge_by_cve(records)
 
-    in_window = [item for item in merged if item["newest_date"] >= cutoff]
+    considered = [item for item in merged if in_window(item, cutoffs)]
     results = []
     set_aside = 0
-    for item in in_window:
+    for item in considered:
         matches = match_catalogue(item, profile)
         if not matches:
             continue
@@ -643,7 +685,7 @@ def screen(records, profile, today=None):
     passed = [r for r in results if r["passed_rule"]]
     all_cards = build_cards(passed, profile)
     written = allocate_ai_budget(all_cards, int(profile.get("ai_budget", 40)),
-                                 int(profile.get("display_limit", 10)))
+                                 int(profile.get("display_limit", 10)), cutoffs[0])
     for position, card in enumerate(all_cards, start=1):
         card["rank"] = position
         for member in card["members"]:
@@ -655,7 +697,7 @@ def screen(records, profile, today=None):
     results.sort(key=lambda r: (not r["kept"], r["rank"], not r["passed_rule"], r["cve_id"]))
     counts = {
         "distinct_cves": len(merged),
-        "in_window": len(in_window),
+        "in_window": len(considered),
         "matched_profile": len(results),
         "passed_rule": len(passed),
         "set_aside": set_aside,
@@ -663,6 +705,7 @@ def screen(records, profile, today=None):
         "cards": written,
         "passed_cves": len(passed),
         "kept": sum(1 for r in results if r["kept"]),
-        "cutoff": cutoff,
+        "cutoff": cutoffs[0],
+        "exploited_cutoff": cutoffs[1],
     }
     return results, cards, counts
