@@ -866,8 +866,8 @@ def how_it_works():
   applies on its own side are set aside. Items count for {CATALOGUE.get("lookback_days", 45)} days,
   and flaws known to be used in attacks for {CATALOGUE.get("exploited_lookback_days", 90)} days. The days run from the newest of the
   publication dates and the day CISA added the flaw to its catalog; the date a vendor revised an advisory counts
-  only when that vendor reports attacks and first published it within the last
-  {CATALOGUE.get("revision_lookback_days", 365)} days. Microsoft's own fixes are combined into one notice per
+  only when that vendor reports attacks, the flaw is not in the CISA catalog, and the advisory was first published
+  within the last {CATALOGUE.get("revision_lookback_days", 365)} days. Microsoft's own fixes are combined into one notice per
   product family (Windows, Office, Exchange, Edge, Hyper-V) and monthly release. An older release is replaced by the newest one when that is
   expected to include its fixes (Windows, Edge and Exchange updates are cumulative; an Office release only
   when it covers the same Office applications), and is kept, with a request to confirm its fixes are
@@ -876,8 +876,8 @@ def how_it_works():
   advisory covering several CVEs becomes one notice, and so do flaws with no Microsoft or vendor record that CISA
   added to its catalog on the same day under one product entry. A Hyper-V flaw used in attacks is also shown under
   Windows.
-  Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice about
-  a flaw used in attacks and dated inside the normal window, and to the most urgent notice for each kind of equipment and maker, up to a
+  Every possible notice is ranked and tagged; AI-written text goes first to the top notices, to every notice marked
+  "Act now", to other flaws used in attacks and dated inside the normal window, and to the most urgent notice for each kind of equipment and maker, up to a
   budget of about 40 per run. Notices are ranked: known ransomware use or exploitation confirmed
   by Microsoft or the vendor first, then other items in the CISA catalog, then the rest; newest first, then
   highest severity score, within each group.</p>

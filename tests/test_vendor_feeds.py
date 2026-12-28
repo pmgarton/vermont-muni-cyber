@@ -72,6 +72,18 @@ class FileLimit(unittest.TestCase):
         self.assertNotIn("SKIPPED", note)
 
 
+class Pauses(unittest.TestCase):
+    def test_ms_isac_waits_as_its_site_asks(self):
+        feed = "".join(f"<item><title>Flaws in A Could Allow B</title><pubDate>2026-12-20</pubDate>"
+                       f"<link>https://example.org/a_2026-{n}</link></item>" for n in range(100, 104))
+        waits = []
+        with mock.patch.object(vf, "fetch_text", lambda url, **k: feed if url == vf.MSISAC_URL else "OVERVIEW"), \
+                mock.patch.object(vf.time, "sleep", waits.append), mock.patch("builtins.print"):
+            vf.load_msisac("2026-11-13")
+        self.assertEqual(waits, [10.0] * 4)
+        self.assertEqual(vf.PAUSE_SECONDS["fortinet"], 2.0)
+
+
 class PaloAlto(unittest.TestCase):
     def test_attacks_from_text_or_score(self):
         self.assertEqual(vf.parse_paloalto_cve(cve_record("CVE-2026-1001"))["exploited"], "0")
@@ -117,6 +129,16 @@ class LateReports(unittest.TestCase):
         self.assertEqual(self.cards(), [])
         found = self.cards(reference_notes="Revised: 2026-12-20")
         self.assertEqual([(c["tier"], c["newest_date"]) for c in found], [(2, "2026-12-20")])
+
+    def test_revision_does_not_count_for_a_flaw_cisa_lists(self):
+        edited = record("fortinet", "CVE-2026-9", title="FortiOS flaw", vendor="Fortinet", product="FortiOS",
+                        severity="Critical", exploited="1", date_published="2026-08-01", source_release="FG-IR-1",
+                        reference_notes="Revised: 2026-12-20")
+        def listed(day):
+            return screening.screen([edited, kev("CVE-2026-9", vendor="Fortinet", product="FortiOS", date=day)],
+                                    CATALOGUE, today=TODAY)[1]
+        self.assertEqual(listed("2026-08-02"), [])
+        self.assertEqual([c["newest_date"] for c in listed("2026-10-05")], ["2026-10-05"])
 
     def test_revision_counts_only_for_attacked_and_not_very_old(self):
         self.assertEqual(self.cards(reference_notes="Revised: 2026-12-20", exploited="0"), [])

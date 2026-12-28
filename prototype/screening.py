@@ -107,8 +107,10 @@ def merge_by_cve(records, revisions_since="9999"):
     """Combine the per-source rows for each CVE into one item.
 
     revisions_since: a vendor's revision date counts toward newest_date only
-    for a flaw the vendor reports as exploited, in an advisory first published
-    on or after this date (see revision_floor). By default none count.
+    for a flaw the vendor reports as exploited and CISA does not list, in an
+    advisory first published on or after this date (see revision_floor). For a
+    flaw in the CISA catalog the day CISA added it is the news; a later edit is
+    not. By default no revision counts.
 
     `records` are dictionaries with the advisory fields (source, cve_id,
     title, vendor, product, description, severity, exploited,
@@ -232,7 +234,7 @@ def merge_by_cve(records, revisions_since="9999"):
         # NVD's date is when the CVE was published, not news of it, so it
         # does not count toward the lookback window.
         item["newest_date"] = max(item["kev_date"], item["ms_date"], item["vendor_date"],
-                                  item["vendor_revised"], msisac_date)
+                                  "" if item["in_kev"] else item["vendor_revised"], msisac_date)
     return list(items.values())
 
 
@@ -649,9 +651,9 @@ def allocate_ai_budget(cards, budget, display_limit, recent_from=""):
     """Choose which cards get an AI-written notice, within the budget.
 
     Order of choice: the overall top cards (so the default view is always
-    written), every card known to be exploited (CISA catalog, Microsoft or
-    the vendor) and dated on or after recent_from, the most urgent card in each category, the most urgent card for each category-and-maker
-    pair, then the rest by rank. Cards outside the budget are still listed
+    written), every "Act now" card whatever its date, every other card known to
+    be exploited and dated on or after recent_from, the most urgent card in
+    each category, the most urgent card for each category-and-maker pair, then the rest by rank. Cards outside the budget are still listed
     on the page with their original advisory title and link."""
     chosen = []
 
@@ -661,6 +663,9 @@ def allocate_ai_budget(cards, budget, display_limit, recent_from=""):
 
     for card in cards[:display_limit]:
         add(card)
+    for card in cards:
+        if card["tier"] == 2:
+            add(card)
     for card in cards:
         if card["exploited"] and card["newest_date"] >= recent_from:
             add(card)

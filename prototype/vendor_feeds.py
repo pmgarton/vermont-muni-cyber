@@ -47,7 +47,9 @@ NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cve}"
 
 # Limits that keep one run polite to each site and reasonably quick.
 MAX_ADVISORY_FILES = 60     # per source, per run; anything beyond it is reported as a problem
-PAUSE_SECONDS = 1.0         # between per-advisory downloads from one site
+# Seconds between requests to one site. Fortinet and cisecurity.org (MS-ISAC)
+# ask for 2 and 10 in their robots.txt.
+PAUSE_SECONDS = {SOURCE_CISCO: 1.0, SOURCE_FORTINET: 2.0, SOURCE_PALOALTO: 1.0, SOURCE_MSISAC: 10.0}
 NVD_PAUSE_SECONDS = 6.5     # NVD allows about 5 requests in 30 seconds without a key
 
 _CVE = re.compile(r"CVE-\d{4}-\d{4,}")
@@ -148,11 +150,20 @@ def _skipped_note(skipped):
 
 _AWARE_WORDS = (r"(?:(?:attempted|additional|active|continued|ongoing|limited|very|malicious|in-the-wild|targeted|"
                 r"increasing|number|reports?|instances?|cases?|a|an|of|the|this|some),? ){0,6}")
+_ATTACKERS = r"(?:attackers|threat actors|adversaries|hackers|criminals)"
 _EXPLOITED_TEXT = re.compile(
     r"\baware of " + _AWARE_WORDS + r"(?:exploitation|malicious use|exploit attempts?|attacks)\b"
     r"|\baware of (?:(?:active|limited|reports|of|the|this) ){0,3}exploits?\b(?! code)"
     r"|\baware of (?:an instance|instances|cases|reports) (?:where|in which|that) [^.;]{0,60}\b(?:was|were|has been|is) exploited\b"
-    r"|\bexploitation\b[^.;]{0,80}\b(?:has been|have been|was|were) (?:observed|reported|detected|confirmed)\b"
+    # The words between must still be about the exploitation itself, not
+    # "exploitation could allow ... and was reported by ...".
+    r"|\bexploitation(?:\s+(?!(?:which|that|who|could|can|may|might|would|and|or|requires?|allows?|is|was|were|has|"
+    r"have|results?|leads?)\b)[\w/()-]+){0,10}\s+(?:has been|have been|was|were) "
+    r"(?:observed|reported|detected|confirmed)\b"
+    r"|\b" + _ATTACKERS + r" (?:have|are|were) (?:(?:also|already|actively|been) ){0,2}exploit(?:ed|ing)\b"
+    r"|\b(?:has been|have been|was|were) (?:actively )?exploited by (?:[\w-]+ ){0,2}" + _ATTACKERS + r"\b"
+    r"|\bconfirmed (?:(?:active|limited|successful|ongoing) ){0,2}exploitation\b"
+    r"|\bconfirmed (?:that )?(?:this|these|the|CVE-[\d-]+)(?: (?!not\b)[\w-]+){0,3} (?:was|were|has been|have been) exploited\b"
     r"|\bobserved (?:exploit attempts|exploitation|threat activity exploiting)\b"
     r"|\bobserved (?:this|these|it) to be exploited\b|\bexploited in (?:the wild|attacks)\b"
     r"|\bunder active exploitation\b|\bbeing (?:actively )?exploited\b|\bactively exploit(?:ed|ing)\b",
@@ -165,14 +176,19 @@ _NOT_AWARE = re.compile(r"\b(not|un)\s*aware of\b", re.IGNORECASE)
 _DENIAL_GAP = (r"(?:\s+(?:been|be|is|are|was|were|has|have|yet|currently|known|to|observed|seen|reported|reporting|"
                r"believed|confirmed|considered|that|this|these|the|it|its|as|any|issue|flaw|vulnerability|"
                r"vulnerabilities|actively|widely|successful|successfully)){0,7}\s*$")
+# "No evidence", "none of": reaches the phrase only within one thought. A comma
+# or "because" ends it, except around an aside: "no evidence, as of today, that".
+_SAME_THOUGHT = (r"(?:(?!\b(?:because|since|although|though|while)\b)[^,;:])*"
+                 r"(?:,[^,;:]*, (?:that|of)\b[^,;:]*)?$")
 # Words just before the phrase that turn it into a denial or a possibility.
 _DENIED_BEFORE = re.compile(
     r"(?:\b(?:not|never|cannot|can|no)|n't)" + _DENIAL_GAP
-    + r"|\b(?:if|whether|could|might|may|would|unlikely|(?:risk|likelihood|chance|possibility) of|prevent|avoid)"
+    + r"|\b(?:if|once|whether|could|might|may|would|unlikely|(?:risk|likelihood|chance|possibility) of|prevent|avoid)"
       r"(?:\s+[\w-]+){0,3}\s*$"
-    r"|\b(?:none|neither)\b.*$"
-    r"|\b(?:no|without|any) (?:[\w-]+ ){0,3}(?:evidence|reports?|indications?|signs?|knowledge|confirmation|cases?|"
-    r"instances?|customers?)\b.*$", re.IGNORECASE)
+    r"|\b(?:none|neither)\b" + _SAME_THOUGHT
+    + r"|\b(?:no|without|any) (?:[\w-]+ ){0,3}(?:evidence|reports?|indications?|signs?|knowledge|confirmation|cases?|"
+      r"instances?)\b" + _SAME_THOUGHT
+    + r"|\bno (?:[\w-]+ ){0,2}customers" + _DENIAL_GAP, re.IGNORECASE)
 # "Two of them", "some of these vulnerabilities": attacks on part of an
 # advisory, without saying which part.
 _ONLY_SOME = re.compile(
@@ -313,7 +329,7 @@ def load_cisco(cutoff=""):
                 unclear.append(advisory_id)
         except Exception:
             failures += 1
-        time.sleep(PAUSE_SECONDS)
+        time.sleep(PAUSE_SECONDS[SOURCE_CISCO])
     note = f"{len(entries)} in index, {len(recent)} recent read{_skipped_note(skipped)}"
     if unclear:
         note += f"; attacks reported without naming the CVE: {', '.join(unclear)}"
@@ -365,6 +381,7 @@ def load_fortinet(cutoff=""):
     feed text names no CVE, the linked CSAF file is read for the CVE numbers;
     if that fails the advisory number stands in for the CVE."""
     records, need_csaf = parse_fortinet_rss(fetch_text(FORTINET_URL))
+    time.sleep(PAUSE_SECONDS[SOURCE_FORTINET])
     records_recent = []
     looked_up = failures = skipped = 0
     csaf_for = dict(need_csaf)
@@ -392,11 +409,11 @@ def load_fortinet(cutoff=""):
                             item["cvss_base"], item["severity"] = record["cvss_base"], record["severity"]
                         item["exploited"] = "1" if "1" in (item["exploited"], record["exploited"]) else "0"
                     records_recent.extend(found)
-                    time.sleep(PAUSE_SECONDS)
+                    time.sleep(PAUSE_SECONDS[SOURCE_FORTINET])
                     continue
             except Exception:
                 failures += 1
-            time.sleep(PAUSE_SECONDS)
+            time.sleep(PAUSE_SECONDS[SOURCE_FORTINET])
         records_recent.append(record)
     note = (f"{len(records)} items, {len(records_recent)} recent records, {looked_up} CSAF files read"
             f"{_skipped_note(skipped)}")
@@ -481,7 +498,9 @@ def load_paloalto(cutoff="", also=()):
     details, read, failures = {}, 0, 0
     for number, cve in enumerate(wanted):
         if number:
-            time.sleep(PAUSE_SECONDS)
+            time.sleep(PAUSE_SECONDS[SOURCE_PALOALTO])
+        if number and number % 10 == 0:
+            print(f"    {number}/{len(wanted)} CVE records read", flush=True)
         try:
             found = parse_paloalto_cve(fetch_json(CVE_RECORD_URL.format(cve=cve)),
                                        by_id[cve]["date_published"] if cve in by_id else "")
@@ -569,16 +588,19 @@ def load_msisac(cutoff=""):
     entries, skipped = _limited(
         [e for e in parse_msisac_rss(fetch_text(MSISAC_URL)) if _recent(e["date"], cutoff)])
     records, failures = [], 0
+    pause = PAUSE_SECONDS[SOURCE_MSISAC]
+    print(f"    {len(entries)} MS-ISAC pages to read, {pause:.0f} s apart as the site asks: about "
+          f"{max(1, round(len(entries) * (pause + 1) / 60))} min", flush=True)
     for number, entry in enumerate(entries, start=1):
-        if number % 5 == 0:
-            print(f"    {number}/{len(entries)} MS-ISAC pages read", flush=True)
+        time.sleep(pause)
+        if number % 3 == 0:
+            print(f"    {number}/{len(entries)} MS-ISAC pages", flush=True)
         try:
             details = parse_msisac_page(fetch_text(entry["url"], accept="text/html"))
         except Exception:
             failures += 1
             details = {"cves": [], "risk_small": "", "risk_large": ""}
         records.extend(msisac_records(entry, details))
-        time.sleep(PAUSE_SECONDS)
     note = f"{len(entries)} recent advisories read, {len(records)} records{_skipped_note(skipped)}"
     if failures:
         note += f", {failures} pages could not be read"

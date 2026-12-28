@@ -551,6 +551,15 @@ def run(started_by, screen_only=False, with_cards=True):
                                   "note": f"failed: {type(error).__name__}: {str(error)[:200]}"}
                 print(f"  FAILED: {type(error).__name__}: {error}")
 
+        # The downloads take several minutes, long enough for an idle database
+        # connection to be dropped on the way, so save over a new one.
+        try:
+            conn.close()
+        except Exception:
+            pass
+        conn = connect_with_retry()
+        conn.setautocommit(True)
+        cursor = conn.cursor()
         print("Saving to the database...")
         added = save_records(cursor, run_id, kev + msrc + vendor_records)
         cursor.execute("SELECT COUNT(*) FROM dbo.advisories")

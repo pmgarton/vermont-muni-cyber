@@ -37,6 +37,10 @@ Assessment answers and equipment choices are never sent to the server. They are
 stored in the browser only if the viewer asks. The questions, level mapping and
 effort estimates are drafts that the State has not confirmed.
 
+Known limit: Palo Alto Networks bulletins about flaws in other companies'
+software may not appear under firewalls, because its public feed does not say
+which of its products they affect.
+
 Only public sources are used; none needs an account or key. The app holds no
 town-specific or non-public data.
 
@@ -83,6 +87,9 @@ az containerapp exec -n <app> -g <resource-group> --command "python refresh.py -
 az containerapp exec -n <app> -g <resource-group> --command "python refresh.py --log"
 az containerapp update -n <app> -g <resource-group> --min-replicas 0 -o none
 ```
+
+A refresh takes roughly 10 to 12 minutes before the AI writing starts. Most of that
+is waiting between downloads, because some sites ask automated readers to go slowly.
 
 Other options: `--screen-only` re-screens stored advisories without downloading
 (for example after editing the catalogue); `--no-cards` stops before calling the model.

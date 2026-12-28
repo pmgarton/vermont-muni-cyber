@@ -27,7 +27,7 @@ RULE_TEXT = (
     "fixes). NIST NVD scores are used only for ranking. Items published before the "
     "lookback window are not considered; flaws known to be used in attacks have a longer window. An item's date is "
     "the newest of its publication dates and the day CISA added it to the catalog; a vendor's revision date counts "
-    "only when the vendor reports attacks. Items Microsoft marks 'Customer Action "
+    "only when the vendor reports attacks and the flaw is not in the CISA catalog. Items Microsoft marks 'Customer Action "
     "Required: No' are set aside unless they are in the CISA catalog. Microsoft's "
     "fixes are combined into one card per update family (Windows, Office, Exchange, "
     "Edge, Hyper-V) and release; an older release is replaced by the newest one when the newer release covers "
@@ -38,7 +38,7 @@ RULE_TEXT = (
     "exploitation confirmed by Microsoft or the vendor first, then other items in the "
     "CISA catalog, then the rest; within each group newest first, then highest "
     "severity score. All cards are listed; AI-written text goes to the top cards, "
-    "every exploited card inside the normal window and the most urgent card for each category and maker, up to "
+    "every card marked Act now, every other exploited card inside the normal window and the most urgent card for each category and maker, up to "
     "the AI budget. The urgency label follows the same three groups."
 )
 

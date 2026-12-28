@@ -125,6 +125,16 @@ class Urgency(unittest.TestCase):
         self.assertTrue(next(c for c in found if c["members"][0]["cve_id"] == "CVE-2026-7")["in_ai_budget"])
 
 
+    def test_act_now_gets_ai_text_however_old(self):
+        old = [kev(f"CVE-2026-{n}", product=f"MiCollab {n}", date="2026-12-20") for n in range(100, 160)]
+        old.append(kev("CVE-2026-999", vendor="Fortinet", product="FortiOS", date="2026-10-01", ransomware_use="Known"))
+        old += [kev(f"CVE-2026-{n}", vendor="Cisco", product=f"IOS XE {n}", date="2026-12-01", ransomware_use="Known")
+                for n in range(200, 215)]
+        chosen = {c["members"][0]["cve_id"]: c["in_ai_budget"] for c in screen(old)[1]}
+        self.assertTrue(chosen["CVE-2026-999"])
+        self.assertEqual(sum(chosen.values()), CATALOGUE["ai_budget"])
+
+
 class SavedRows(unittest.TestCase):
     def test_titles(self):
         records = [msrc("CVE-2026-1", "Windows Kernel flaw"), msrc("CVE-2026-2", "Windows DNS Server flaw"),
